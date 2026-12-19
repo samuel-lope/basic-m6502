@@ -1,0 +1,17 @@
+name = "basic-m6502-worker"
+main = "src/index.ts"
+compatibility_date = "2026-12-19"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "BASIC_SESSION"
+class_name = "BasicSessionDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BasicSessionDO"]
