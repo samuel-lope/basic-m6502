@@ -3,6 +3,8 @@
 Emulador completo do microprocessador **MOS 6502** em TypeScript estrito rodando **Microsoft BASIC 1.0 Rev 3.2 (6502)** compilado a partir do assembly original (`mist64/msbasic`, perfil serial `osi`) dentro de um **Cloudflare Worker** com **Durable Objects (SQLite)**, **WebSocket Hibernation** e terminal web interativo.
 
 - **Demo em produção:** https://basic-m6502-worker.slope.workers.dev
+- **Swagger UI:** https://basic-m6502-worker.slope.workers.dev/docs
+- **OpenAPI 3.0.3 (YAML/JSON):** [docs/openapi.yaml](docs/openapi.yaml) | `/openapi.json`
 - **Referência completa dos comandos BASIC:** [docs/BASIC_COMMANDS.md](docs/BASIC_COMMANDS.md)
 
 ---
@@ -88,6 +90,8 @@ npm run build:rom
 | --- | --- | --- |
 | `GET` | `/` | Terminal web CRT interativo via WebSocket (`src/terminal-ui.ts`) |
 | `GET` | `/api` | Metadados JSON e lista de endpoints |
+| `GET` | `/docs` | Documentação interativa Swagger UI |
+| `GET` | `/openapi.json` | Especificação OpenAPI 3.0.3 em JSON |
 | `POST` | `/session/:id/reset` | Reinicia a CPU/RAM, responde aos prompts iniciais (`MEMORY SIZE?` / `TERMINAL WIDTH?`) e retorna no prompt `OK` |
 | `POST` | `/session/:id/exec` | Recebe `{"input":"..."}` (com `\r` como Enter), executa até aguardar entrada ou atingir o limite de ciclos |
 | `GET` | `/session/:id/ws` | Upgrade WebSocket (Hibernation API) para sessão em tempo real |

@@ -1,0 +1,375 @@
+openapi: 3.0.3
+info:
+  title: Microsoft BASIC 6502 on Cloudflare Workers API
+  version: 1.0.0
+  description: |
+    API HTTP e WebSocket para interação em tempo real com o emulador **MOS 6502**
+    executando **OSI 6502 BASIC Version 1.0 Rev 3.2** (compilado a partir de `mist64/msbasic`)
+    dentro de Cloudflare Workers com estado persistido em Durable Objects (`BasicSessionDO` + SQLite).
+
+    ### Notas de Protocolo
+    - **Sessões isoladas:** cada `:id` de sessão mapeia deterministicamente para uma instância única do `BasicSessionDO` via `getByName(id)`.
+    - **Quebra de linha:** o interpretador espera `CR` (`\r`, `0x0D`) como Enter. O barramento (`Bus.enqueueInput`) normaliza `\n` para `\r`.
+    - **Parada inteligente:** a CPU interrompe imediatamente quando tenta ler `IO_INCH` (`$D001`) com a fila de entrada vazia (`stopReason: "waiting_for_input"`), ou ao atingir o orçamento de `500.000` ciclos por requisição (`stopReason: "cycle_budget_exceeded"`).
+    - **Caixa alta:** palavras-chave do BASIC devem ser enviadas em MAIÚSCULAS (`PRINT`, `FOR`, `RUN`).
+servers:
+  - url: https://basic-m6502-worker.slope.workers.dev
+    description: Produção (Cloudflare Workers)
+  - url: http://localhost:8787
+    description: Desenvolvimento local (`npm run dev`)
+tags:
+  - name: Terminal
+    description: Interface web CRT interativa e documentação Swagger UI
+  - name: Meta
+    description: Descoberta de rotas e especificação OpenAPI
+  - name: Session
+    description: Ciclo de vida e execução de comandos em sessões MOS 6502
+
+paths:
+  /:
+    get:
+      tags: [Terminal]
+      summary: Terminal Web CRT Interativo
+      description: |
+        Retorna a página HTML autossuficiente com terminal CRT conectado via WebSocket
+        ao endpoint `/session/{id}/ws`, com botões de `Connect`, `Reset`, `Break (Ctrl+C)`,
+        `Demo` e toggle `UPPERCASE`.
+      responses:
+        "200":
+          description: Página HTML do terminal web
+          content:
+            text/html:
+              schema:
+                type: string
+              example: "<!doctype html><html>...</html>"
+
+  /api:
+    get:
+      tags: [Meta]
+      summary: Metadados da API
+      description: Retorna o nome do serviço e a lista de endpoints disponíveis.
+      responses:
+        "200":
+          description: Lista de endpoints da API
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiInfoResponse"
+              example:
+                name: Microsoft BASIC 6502 on Cloudflare Workers
+                endpoints:
+                  - "GET  /"
+                  - "GET  /api"
+                  - "GET  /docs"
+                  - "GET  /openapi.json"
+                  - "POST /session/:id/reset"
+                  - "POST /session/:id/exec"
+                  - "GET  /session/:id/ws"
+
+  /docs:
+    get:
+      tags: [Terminal]
+      summary: Swagger UI
+      description: Interface interativa Swagger UI 5 carregando a especificação de `/openapi.json`.
+      responses:
+        "200":
+          description: Página HTML do Swagger UI
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /openapi.json:
+    get:
+      tags: [Meta]
+      summary: Especificação OpenAPI 3.0.3 (JSON)
+      description: Retorna este documento OpenAPI em formato JSON com CORS liberado (`*`).
+      responses:
+        "200":
+          description: Documento OpenAPI 3.0.3
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /session/{id}/reset:
+    post:
+      tags: [Session]
+      summary: Reiniciar máquina 6502 e inicializar o BASIC
+      description: |
+        Reinicia a RAM (32 KB), os registradores da CPU e executa o vetor `RESET` (`$FFFC`).
+        Responde automaticamente aos prompts de cold boot (`MEMORY SIZE?` e `TERMINAL WIDTH?`)
+        usando até `2.000.000` ciclos por etapa, persiste o estado no SQLite do Durable Object
+        e retorna no prompt `OK`.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Máquina reiniciada e pronta para receber comandos no prompt `OK`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecResponse"
+              example:
+                sessionId: demo
+                output: "\r\nMEMORY SIZE? \r\nTERMINAL WIDTH? \r\n\r\n 31999 BYTES FREE\r\n\r\nOSI 6502 BASIC VERSION 1.0 REV 3.2\r\nCOPYRIGHT 1977 BY MICROSOFT CO.\r\n\r\nOK\r\n"
+                stopReason: waiting_for_input
+                cycles: 1268424
+                pc: "0xd014"
+        "405":
+          description: Método HTTP não permitido (use `POST`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: Method not allowed
+
+  /session/{id}/exec:
+    post:
+      tags: [Session]
+      summary: Enviar comandos ou programas BASIC para execução
+      description: |
+        Enfileira os bytes ASCII de `input` no registrador `IO_INCH` (`0xD001`) e executa a CPU 6502
+        até que o BASIC aguarde nova entrada (`waiting_for_input`) ou atinja o orçamento de
+        `500.000` ciclos (`cycle_budget_exceeded`). Se a sessão ainda não tiver sido inicializada,
+        o cold boot ocorre automaticamente antes da execução.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExecRequest"
+            examples:
+              print_expression:
+                summary: Expressão imediata (PRINT 2+2)
+                value:
+                  input: "PRINT 2+2\r"
+              three_line_program:
+                summary: Cadastrar e executar programa de 3 linhas
+                value:
+                  input: "10 FOR I=1 TO 3\r20 PRINT \"LINHA\";I\r30 NEXT I\rRUN\r"
+              list_program:
+                summary: Listar programa na memória
+                value:
+                  input: "LIST\r"
+              infinite_loop_budget:
+                summary: Loop infinito (atinge orçamento de 500k ciclos)
+                value:
+                  input: "10 GOTO 10\rRUN\r"
+              ctrl_c_break:
+                summary: Interromper execução com Ctrl+C (0x03)
+                value:
+                  input: "\u0003"
+      responses:
+        "200":
+          description: Resultado da execução até pausa por entrada ou limite de ciclos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecResponse"
+              examples:
+                print_expression:
+                  summary: Saída de PRINT 2+2
+                  value:
+                    sessionId: demo
+                    output: "PRINT 2+2\r\n 4 \r\n\r\nOK\r\n"
+                    stopReason: waiting_for_input
+                    cycles: 20186
+                    pc: "0xd014"
+                three_line_program:
+                  summary: Saída de programa de 3 linhas
+                  value:
+                    sessionId: demo
+                    output: "10 FOR I=1 TO 3\r\n20 PRINT \"LINHA\";I\r\n30 NEXT I\r\nRUN\r\nLINHA 1 \r\nLINHA 2 \r\nLINHA 3 \r\n\r\nOK\r\n"
+                    stopReason: waiting_for_input
+                    cycles: 85584
+                    pc: "0xd014"
+                cycle_budget_exceeded:
+                  summary: Execução interrompida pelo limite de ciclos
+                  value:
+                    sessionId: demo
+                    output: "10 GOTO 10\r\nRUN\r\n"
+                    stopReason: cycle_budget_exceeded
+                    cycles: 500003
+                    pc: "0x8597"
+        "400":
+          description: JSON inválido ou campo `input` ausente/não-string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_json:
+                  summary: JSON malformado
+                  value:
+                    error: Invalid JSON body
+                missing_input:
+                  summary: Campo input ausente
+                  value:
+                    error: Missing string field "input"
+        "405":
+          description: Método HTTP não permitido (use `POST`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: Method not allowed
+
+  /session/{id}/ws:
+    get:
+      tags: [Session]
+      summary: Conexão WebSocket em tempo real (Hibernation API)
+      description: |
+        Realiza upgrade HTTP para WebSocket (`101 Switching Protocols`) diretamente com o Durable Object
+        `BasicSessionDO`.
+
+        ### Frames enviados pelo cliente (Client -> Server)
+        - **Texto bruto:** enviado diretamente para `IO_INCH` (`0xD001`), ex.: `"PRINT 2+2\r"` ou `"\u0003"` (`Ctrl+C`).
+        - **Controle JSON:** `{"type":"reset"}` reinicia a sessão e retorna o banner inicial.
+
+        ### Frames recebidos pelo cliente (Server -> Client)
+        - `WsReadyFrame` (`{"type":"ready","sessionId":"demo","pc":"0xd014"}`) ao reconectar a uma sessão já iniciada.
+        - `WsOutputFrame` (`{"type":"output", ...ExecResponse}`) com a saída acumulada após boot, reset ou comando.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - name: Upgrade
+          in: header
+          required: true
+          description: Deve ser `websocket`
+          schema:
+            type: string
+            enum: [websocket]
+        - name: Connection
+          in: header
+          required: true
+          description: Deve incluir `Upgrade`
+          schema:
+            type: string
+            example: Upgrade
+      responses:
+        "101":
+          description: Switching Protocols — WebSocket estabelecido
+        "426":
+          description: Upgrade Required — cabeçalho `Upgrade: websocket` ausente
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Expected WebSocket upgrade
+        "405":
+          description: Método HTTP não permitido (use `GET`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  parameters:
+    SessionId:
+      name: id
+      in: path
+      required: true
+      description: Identificador único da sessão BASIC (mapeado para uma instância `BasicSessionDO`)
+      schema:
+        type: string
+        minLength: 1
+        example: demo
+
+  schemas:
+    StopReason:
+      type: string
+      enum:
+        - waiting_for_input
+        - cycle_budget_exceeded
+      description: |
+        - `waiting_for_input`: CPU pausou aguardando próximo byte em `IO_INCH` (`0xD001`).
+        - `cycle_budget_exceeded`: orçamento de `500.000` ciclos atingido (ex.: loop infinito).
+
+    ExecRequest:
+      type: object
+      required: [input]
+      properties:
+        input:
+          type: string
+          description: Texto ASCII/BASIC a ser enfileirado em `IO_INCH`. Use `\r` para Enter e `\u0003` para Ctrl+C.
+          example: "PRINT 2+2\r"
+
+    ExecResponse:
+      type: object
+      required: [sessionId, output, stopReason, cycles, pc]
+      properties:
+        sessionId:
+          type: string
+          example: demo
+        output:
+          type: string
+          description: Saída ASCII acumulada de `IO_OUTCH` (`0xD000`) durante este turno.
+          example: "PRINT 2+2\r\n 4 \r\n\r\nOK\r\n"
+        stopReason:
+          $ref: "#/components/schemas/StopReason"
+        cycles:
+          type: integer
+          minimum: 0
+          description: Total de ciclos de clock 6502 executados neste turno.
+          example: 20186
+        pc:
+          type: string
+          pattern: "^0x[0-9a-f]{4}$"
+          description: Registrador Program Counter (`PC`) atual em hexadecimal.
+          example: "0xd014"
+
+    ApiInfoResponse:
+      type: object
+      required: [name, endpoints]
+      properties:
+        name:
+          type: string
+          example: Microsoft BASIC 6502 on Cloudflare Workers
+        endpoints:
+          type: array
+          items:
+            type: string
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: Invalid JSON body
+
+    WsResetCommand:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [reset]
+
+    WsReadyFrame:
+      type: object
+      required: [type, sessionId, pc]
+      properties:
+        type:
+          type: string
+          enum: [ready]
+        sessionId:
+          type: string
+          example: demo
+        pc:
+          type: string
+          example: "0xd014"
+
+    WsOutputFrame:
+      allOf:
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [output]
+        - $ref: "#/components/schemas/ExecResponse"

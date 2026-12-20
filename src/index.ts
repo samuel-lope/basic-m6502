@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Bus } from "./bus";
 import { CPU6502, type CPUState } from "./cpu6502";
+import { OPENAPI_SPEC, SWAGGER_UI_HTML } from "./openapi";
 import { ROM_DATA } from "./rom";
 import { TERMINAL_HTML } from "./terminal-ui";
 
@@ -254,11 +255,31 @@ export default {
       });
     }
 
+    if (request.method === "GET" && path === "/docs") {
+      return new Response(SWAGGER_UI_HTML, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+
+    if (request.method === "GET" && path === "/openapi.json") {
+      return new Response(JSON.stringify(OPENAPI_SPEC, null, 2), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "access-control-allow-origin": "*",
+        },
+      });
+    }
+
     if (request.method === "GET" && path === "/api") {
       return jsonResponse({
         name: "Microsoft BASIC 6502 on Cloudflare Workers",
         endpoints: [
           "GET  /",
+          "GET  /api",
+          "GET  /docs",
+          "GET  /openapi.json",
           "POST /session/:id/reset",
           "POST /session/:id/exec",
           "GET  /session/:id/ws",
