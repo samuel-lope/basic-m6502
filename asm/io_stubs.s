@@ -2,19 +2,25 @@
 ; Memory-Mapped I/O Stubs & Reset Vectors for Cloudflare Worker 6502 BASIC
 ; ============================================================================
 ; I/O Register Map ($FF00-$FF0F, intercepted by src/bus.ts):
-;   $FF00 (IO_OUTCH)  - Write: append ASCII byte to outputBuffer
-;   $FF01 (IO_INCH)   - Read:  pop ASCII byte from inputQueue (halts if empty)
-;   $FF02 (IO_STATUS) - Read:  bit 0 = input available, bit 1 = Ctrl-C/break
+;   $FF00 (IO_OUTCH)        - Write: append ASCII byte to outputBuffer
+;   $FF01 (IO_INCH)         - Read:  pop ASCII byte from inputQueue (halts if empty)
+;   $FF02 (IO_STATUS)       - Read:  bit 0 = input available, bit 1 = Ctrl-C/break
+;   $FF03 (IO_FLASH_CMD)    - Write: 1=FILES, 2=SAVE, 3=LOAD, 4=KILL
+;   $FF04 (IO_FLASH_STATUS) - Read:  0=OK, 1=NO_FLASH, 2=NOT_FOUND, 3=FULL, 4=ERR
+;   $FF05 (IO_FLASH_NAME)   - Write: null-terminated filename bytes
 ; ============================================================================
 
-IO_OUTCH  = $FF00
-IO_INCH   = $FF01
-IO_STATUS = $FF02
+IO_OUTCH        = $FF00
+IO_INCH         = $FF01
+IO_STATUS       = $FF02
+IO_FLASH_CMD    = $FF03
+IO_FLASH_STATUS = $FF04
+IO_FLASH_NAME   = $FF05
 
 .segment "BIOS"
 
 ; ----------------------------------------------------------------------------
-; CHROUT: Output character in A to serial terminal ($D000)
+; CHROUT: Output character in A to serial terminal ($FF00)
 ; Preserves A, X, Y.
 ; ----------------------------------------------------------------------------
 CHROUT:
@@ -22,7 +28,7 @@ CHROUT:
         rts
 
 ; ----------------------------------------------------------------------------
-; CHRIN: Read character from serial input ($D001) into A
+; CHRIN: Read character from serial input ($FF01) into A
 ; When inputQueue is empty, reading IO_INCH signals the emulator to pause
 ; execution cleanly until the next HTTP/WebSocket input arrives.
 ; ----------------------------------------------------------------------------
@@ -31,7 +37,7 @@ CHRIN:
         rts
 
 ; ----------------------------------------------------------------------------
-; ISCNTC_BIOS: Check if Ctrl-C / Break was requested ($D002 bit 1)
+; ISCNTC_BIOS: Check if Ctrl-C / Break was requested ($FF02 bit 1)
 ; Called via OSI's ISCNTC -> JMP MONISCNTC ($FFF1).
 ; If break bit is set, jump to BASIC's STOP routine; otherwise return.
 ; ----------------------------------------------------------------------------
@@ -47,10 +53,53 @@ ISCNTC_BIOS:
         jmp     STOP
 
 ; ----------------------------------------------------------------------------
-; LOAD / SAVE stubs (not supported in serial Worker mode)
+; SEND_FLASH_NAME: Evaluate optional string argument and stream to IO_FLASH_NAME
 ; ----------------------------------------------------------------------------
-LOAD_STUB:
+SEND_FLASH_NAME:
+        jsr     CHRGOT
+        beq     @empty_name
+        jsr     FRMEVL
+        jsr     FRESTR          ; A = length, X = ptr lo, Y = ptr hi
+        stx     INDEX
+        sty     INDEX+1
+        tax
+        beq     @empty_name
+        ldy     #$00
+@copy_loop:
+        lda     (INDEX),y
+        sta     IO_FLASH_NAME
+        iny
+        dex
+        bne     @copy_loop
+@empty_name:
+        lda     #$00
+        sta     IO_FLASH_NAME
+        rts
+
+; ----------------------------------------------------------------------------
+; Flash Memory BASIC Commands: FILES, SAVE, LOAD, KILL
+; ----------------------------------------------------------------------------
+FILES_STUB:
+        lda     #$01
+        sta     IO_FLASH_CMD
+        rts
+
 SAVE_STUB:
+        jsr     SEND_FLASH_NAME
+        lda     #$02
+        sta     IO_FLASH_CMD
+        rts
+
+LOAD_STUB:
+        jsr     SEND_FLASH_NAME
+        lda     #$03
+        sta     IO_FLASH_CMD
+        rts
+
+KILL_STUB:
+        jsr     SEND_FLASH_NAME
+        lda     #$04
+        sta     IO_FLASH_CMD
         rts
 
 ; ----------------------------------------------------------------------------

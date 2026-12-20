@@ -27,6 +27,8 @@ tags:
     description: Descoberta de rotas e especificação OpenAPI
   - name: Session
     description: Ciclo de vida e execução de comandos em sessões MOS 6502
+  - name: Flash
+    description: Flash Memory fixa de 256 KB por sessão persistida em Cloudflare D1 (.BAS)
 
 paths:
   /:
@@ -315,8 +317,118 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /session/{id}/flash/enable:
+    post:
+      tags: [Flash]
+      summary: Anexar Flash Memory fixa de 256 KB à sessão
+      description: Habilita o volume Flash (`262.144` bytes) no Cloudflare D1 para a sessão sem resetar a RAM.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Volume Flash habilitado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlashVolumeInfo"
+
+  /session/{id}/flash:
+    get:
+      tags: [Flash]
+      summary: Consultar metadados e arquivos da Flash Memory
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Metadados do volume Flash (256 KB) e lista de arquivos `.BAS`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlashVolumeInfo"
+
+  /session/{id}/flash/files:
+    get:
+      tags: [Flash]
+      summary: Listar arquivos `.BAS` da Flash
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Lista de arquivos `.BAS`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlashVolumeInfo"
+
+  /session/{id}/flash/files/{filename}:
+    get:
+      tags: [Flash]
+      summary: Ler ou baixar arquivo `.BAS` da Flash
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/Filename"
+        - name: download
+          in: query
+          required: false
+          description: Quando `1`, retorna `text/plain` com `Content-Disposition: attachment`
+          schema:
+            type: string
+            enum: ["1"]
+      responses:
+        "200":
+          description: Conteúdo do arquivo `.BAS`
+        "404":
+          description: Arquivo não encontrado
+    put:
+      tags: [Flash]
+      summary: Criar, enviar ou editar arquivo `.BAS` na Flash (máx. 256 KB)
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/Filename"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  example: "10 PRINT \"OLA FLASH\"\n20 END\n"
+          text/plain:
+            schema:
+              type: string
+              example: "10 PRINT \"OLA FLASH\"\n20 END\n"
+      responses:
+        "200":
+          description: Arquivo salvo na Flash
+        "409":
+          description: Flash não habilitada para esta sessão
+        "413":
+          description: Limite de 256 KB da Flash excedido
+    delete:
+      tags: [Flash]
+      summary: Remover arquivo `.BAS` da Flash
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/Filename"
+      responses:
+        "200":
+          description: Arquivo removido
+        "404":
+          description: Arquivo não encontrado
+
 components:
   parameters:
+    Filename:
+      name: filename
+      in: path
+      required: true
+      description: Nome do arquivo `.BAS` (ex. `DEMO.BAS`; `.BAS` é adicionado automaticamente se omitido)
+      schema:
+        type: string
+        example: DEMO.BAS
     SessionId:
       name: id
       in: path
@@ -347,6 +459,48 @@ components:
           default: 32
           description: Tamanho da RAM da sessão em KB (`32` = `31999 BYTES FREE`, `54` = `54527 BYTES FREE`).
           example: 54
+        flashEnabled:
+          type: boolean
+          description: Habilita (`true`) ou desabilita (`false`) a Flash Memory fixa de 256 KB no D1.
+          example: true
+
+    FlashFileMeta:
+      type: object
+      required: [filename, sizeBytes, updatedAt]
+      properties:
+        filename:
+          type: string
+          example: DEMO.BAS
+        sizeBytes:
+          type: integer
+          example: 42
+        updatedAt:
+          type: string
+          format: date-time
+
+    FlashVolumeInfo:
+      type: object
+      required: [sessionId, enabled, capacityBytes, usedBytes, freeBytes, files]
+      properties:
+        sessionId:
+          type: string
+          example: demo
+        enabled:
+          type: boolean
+          example: true
+        capacityBytes:
+          type: integer
+          example: 262144
+        usedBytes:
+          type: integer
+          example: 42
+        freeBytes:
+          type: integer
+          example: 262102
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/FlashFileMeta"
 
     ExecRequest:
       type: object

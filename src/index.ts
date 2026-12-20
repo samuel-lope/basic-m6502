@@ -7,12 +7,20 @@ import {
   validateMemoryKb,
 } from "./bus";
 import { CPU6502, type CPUState } from "./cpu6502";
+import {
+  D1FlashStore,
+  FLASH_CAPACITY_BYTES,
+  FlashError,
+  normalizeFilename,
+} from "./flash";
+import { runWithFlashBridge } from "./flash-bridge";
 import { OPENAPI_SPEC, SWAGGER_UI_HTML } from "./openapi";
 import { ROM_DATA } from "./rom";
 import { TERMINAL_HTML } from "./terminal-ui";
 
 export interface Env {
   BASIC_SESSION: DurableObjectNamespace<BasicSessionDO>;
+  BASIC_FLASH_DB: D1Database;
 }
 
 export type StopReason = "waiting_for_input" | "cycle_budget_exceeded";
@@ -20,21 +28,14 @@ export type StopReason = "waiting_for_input" | "cycle_budget_exceeded";
 export interface ExecResult {
   sessionId: string;
   memoryKb: number;
+  flashEnabled: boolean;
   output: string;
   stopReason: StopReason;
   cycles: number;
   pc: string;
 }
 
-/**
- * Maximum 6502 clock cycles executed per HTTP/WebSocket turn.
- * Prevents hitting Cloudflare Workers CPU time limits on infinite loops (e.g. 10 GOTO 10).
- */
 const MAX_CYCLES_PER_REQUEST = 500_000;
-
-/**
- * Cycle budget reserved for cold-boot RAM auto-sizing (up to 54 KB probe ~2.2M cycles).
- */
 const BOOT_CYCLE_BUDGET = 4_000_000;
 
 function parseMemoryKb(raw: unknown): number | undefined {
@@ -53,12 +54,14 @@ function parseMemoryKb(raw: unknown): number | undefined {
 export class BasicSessionDO extends DurableObject<Env> {
   private bus: Bus;
   private cpu: CPU6502;
+  private flash: D1FlashStore;
   private initialized = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.bus = new Bus(ROM_DATA, DEFAULT_MEMORY_KB);
     this.cpu = new CPU6502(this.bus);
+    this.flash = new D1FlashStore(env.BASIC_FLASH_DB);
 
     ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
@@ -100,75 +103,68 @@ export class BasicSessionDO extends DurableObject<Env> {
     );
   }
 
-  /**
-   * Run the 6502 CPU until either:
-   *  1. BASIC attempts to read IO_INCH ($FF01) with an empty inputQueue (smart halt), OR
-   *  2. The cycle budget is exhausted.
-   */
-  private runUntilPause(maxCycles: number): {
-    output: string;
-    stopReason: StopReason;
-    cycles: number;
-  } {
-    let cycles = 0;
-    let stopReason: StopReason = "cycle_budget_exceeded";
-
-    while (cycles < maxCycles) {
-      const stepCycles = this.cpu.step();
-      // === I/O BOUNDARY: BASIC -> Worker ===
-      // When CPU reads $FF01 (INCH) with empty inputQueue, CPU6502.step()
-      // rolls back PC and returns 0 with bus.waitingForInput = true.
-      if (this.bus.waitingForInput) {
-        stopReason = "waiting_for_input";
-        break;
-      }
-      cycles += stepCycles;
-    }
-
-    const output = this.bus.drainOutput();
-    return { output, stopReason, cycles };
-  }
-
-  /**
-   * Reset the 6502 machine (optionally resizing RAM between 8 KB and 54 KB)
-   * and auto-complete OSI cold-boot prompts (MEMORY SIZE? / TERMINAL WIDTH?)
-   * so the session lands directly at `OK`.
-   */
   public async resetSession(
     sessionId: string,
-    memoryKb?: number
+    memoryKb?: number,
+    flashEnabled?: boolean
   ): Promise<ExecResult> {
     if (memoryKb !== undefined) {
       this.bus.setMemoryKb(memoryKb);
     }
+    if (flashEnabled === true) {
+      await this.flash.enableVolume(sessionId);
+    } else if (flashEnabled === false) {
+      await this.flash.disableVolume(sessionId);
+    }
+
     this.bus.reset();
     this.cpu.reset();
     this.initialized = true;
 
     let totalCycles = 0;
-    let result = this.runUntilPause(BOOT_CYCLE_BUDGET);
+    let result = await runWithFlashBridge(
+      sessionId,
+      this.cpu,
+      this.bus,
+      this.flash,
+      BOOT_CYCLE_BUDGET
+    );
     let output = result.output;
     totalCycles += result.cycles;
 
     if (output.includes("MEMORY SIZE")) {
       this.bus.enqueueInput("\r");
-      result = this.runUntilPause(BOOT_CYCLE_BUDGET);
+      result = await runWithFlashBridge(
+        sessionId,
+        this.cpu,
+        this.bus,
+        this.flash,
+        BOOT_CYCLE_BUDGET
+      );
       output += result.output;
       totalCycles += result.cycles;
     }
 
     if (output.includes("TERMINAL WIDTH")) {
       this.bus.enqueueInput("\r");
-      result = this.runUntilPause(BOOT_CYCLE_BUDGET);
+      result = await runWithFlashBridge(
+        sessionId,
+        this.cpu,
+        this.bus,
+        this.flash,
+        BOOT_CYCLE_BUDGET
+      );
       output += result.output;
       totalCycles += result.cycles;
     }
 
     this.persistState();
+    const vol = await this.flash.getVolume(sessionId);
 
     return {
       sessionId,
       memoryKb: this.bus.getMemoryKb(),
+      flashEnabled: vol.enabled,
       output,
       stopReason: result.stopReason,
       cycles: totalCycles,
@@ -176,9 +172,6 @@ export class BasicSessionDO extends DurableObject<Env> {
     };
   }
 
-  /**
-   * Feed ASCII input into IO_INCH ($FF01) and execute up to MAX_CYCLES_PER_REQUEST.
-   */
   public async execInput(sessionId: string, input: string): Promise<ExecResult> {
     let prefixOutput = "";
     if (!this.initialized) {
@@ -190,12 +183,20 @@ export class BasicSessionDO extends DurableObject<Env> {
     this.bus.clearBreak();
     this.bus.enqueueInput(input);
 
-    const result = this.runUntilPause(MAX_CYCLES_PER_REQUEST);
+    const result = await runWithFlashBridge(
+      sessionId,
+      this.cpu,
+      this.bus,
+      this.flash,
+      MAX_CYCLES_PER_REQUEST
+    );
     this.persistState();
+    const vol = await this.flash.getVolume(sessionId);
 
     return {
       sessionId,
       memoryKb: this.bus.getMemoryKb(),
+      flashEnabled: vol.enabled,
       output: prefixOutput + result.output,
       stopReason: result.stopReason,
       cycles: result.cycles,
@@ -203,9 +204,6 @@ export class BasicSessionDO extends DurableObject<Env> {
     };
   }
 
-  /**
-   * WebSocket upgrade handler using Durable Object WebSocket Hibernation API.
-   */
   override async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
@@ -213,6 +211,14 @@ export class BasicSessionDO extends DurableObject<Env> {
 
     const url = new URL(request.url);
     const sessionId = url.searchParams.get("sessionId") ?? "default";
+    const flashParam = url.searchParams.get("flash");
+    const requestedFlash =
+      flashParam === "1" || flashParam === "true"
+        ? true
+        : flashParam === "0" || flashParam === "false"
+        ? false
+        : undefined;
+
     let requestedMemoryKb: number | undefined;
     try {
       requestedMemoryKb = parseMemoryKb(url.searchParams.get("memoryKb"));
@@ -229,16 +235,22 @@ export class BasicSessionDO extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server, [sessionId]);
 
     if (!this.initialized) {
-      const boot = await this.resetSession(sessionId, requestedMemoryKb);
+      const boot = await this.resetSession(
+        sessionId,
+        requestedMemoryKb,
+        requestedFlash
+      );
       if (boot.output) {
         server.send(JSON.stringify({ type: "output", ...boot }));
       }
     } else {
+      const vol = await this.flash.getVolume(sessionId);
       server.send(
         JSON.stringify({
           type: "ready",
           sessionId,
           memoryKb: this.bus.getMemoryKb(),
+          flashEnabled: vol.enabled,
           pc: `0x${this.cpu.pc.toString(16).padStart(4, "0")}`,
         })
       );
@@ -263,10 +275,15 @@ export class BasicSessionDO extends DurableObject<Env> {
         const parsed = JSON.parse(text) as {
           type?: unknown;
           memoryKb?: unknown;
+          flashEnabled?: unknown;
         };
         if (parsed.type === "reset") {
           const memoryKb = parseMemoryKb(parsed.memoryKb);
-          const res = await this.resetSession(sessionId, memoryKb);
+          const flashEnabled =
+            typeof parsed.flashEnabled === "boolean"
+              ? parsed.flashEnabled
+              : undefined;
+          const res = await this.resetSession(sessionId, memoryKb, flashEnabled);
           ws.send(JSON.stringify({ type: "output", ...res }));
           return;
         }
@@ -275,7 +292,6 @@ export class BasicSessionDO extends DurableObject<Env> {
           ws.send(JSON.stringify({ type: "error", error: err.message }));
           return;
         }
-        // Not JSON control frame; pass through as raw BASIC input
       }
     }
 
@@ -328,18 +344,124 @@ export default {
           default: DEFAULT_MEMORY_KB,
           max: MAX_MEMORY_KB,
         },
+        flashCapacityBytes: FLASH_CAPACITY_BYTES,
         endpoints: [
-          "GET  /",
-          "GET  /api",
-          "GET  /docs",
-          "GET  /openapi.json",
-          "POST /session/:id/reset",
-          "POST /session/:id/exec",
-          "GET  /session/:id/ws",
+          "GET    /",
+          "GET    /api",
+          "GET    /docs",
+          "GET    /openapi.json",
+          "POST   /session/:id/reset",
+          "POST   /session/:id/exec",
+          "GET    /session/:id/ws",
+          "POST   /session/:id/flash/enable",
+          "GET    /session/:id/flash",
+          "GET    /session/:id/flash/files",
+          "GET    /session/:id/flash/files/:filename",
+          "PUT    /session/:id/flash/files/:filename",
+          "DELETE /session/:id/flash/files/:filename",
         ],
       });
     }
 
+    // Flash Memory D1 endpoints
+    const flashFileMatch = path.match(
+      /^\/session\/([^/]+)\/flash\/files\/([^/]+)$/
+    );
+    if (flashFileMatch) {
+      const sessionId = decodeURIComponent(flashFileMatch[1]!);
+      const rawFilename = decodeURIComponent(flashFileMatch[2]!);
+      const flash = new D1FlashStore(env.BASIC_FLASH_DB);
+
+      try {
+        const filename = normalizeFilename(rawFilename);
+
+        if (request.method === "GET") {
+          const file = await flash.getFile(sessionId, filename);
+          if (!file) {
+            return jsonResponse({ error: "File not found" }, 404);
+          }
+          if (url.searchParams.get("download") === "1") {
+            return new Response(file.content, {
+              status: 200,
+              headers: {
+                "content-type": "text/plain; charset=utf-8",
+                "content-disposition": `attachment; filename="${file.filename}"`,
+              },
+            });
+          }
+          return jsonResponse(file);
+        }
+
+        if (request.method === "PUT") {
+          const contentType = request.headers.get("content-type") ?? "";
+          let content: string;
+          if (contentType.includes("application/json")) {
+            let body: { content?: unknown };
+            try {
+              body = (await request.json()) as { content?: unknown };
+            } catch {
+              return jsonResponse({ error: "Invalid JSON body" }, 400);
+            }
+            if (typeof body.content !== "string") {
+              return jsonResponse({ error: 'Missing string field "content"' }, 400);
+            }
+            content = body.content;
+          } else {
+            content = await request.text();
+          }
+
+          const saved = await flash.putFile(sessionId, filename, content);
+          return jsonResponse(saved);
+        }
+
+        if (request.method === "DELETE") {
+          const deleted = await flash.deleteFile(sessionId, filename);
+          if (!deleted) {
+            return jsonResponse({ error: "File not found" }, 404);
+          }
+          return jsonResponse({ deleted: true, filename });
+        }
+
+        return jsonResponse({ error: "Method not allowed" }, 405);
+      } catch (err) {
+        if (err instanceof FlashError) {
+          return jsonResponse({ error: err.message, code: err.code }, err.status);
+        }
+        throw err;
+      }
+    }
+
+    const flashMatch = path.match(
+      /^\/session\/([^/]+)\/flash(?:\/(enable|files))?$/
+    );
+    if (flashMatch) {
+      const sessionId = decodeURIComponent(flashMatch[1]!);
+      const sub = flashMatch[2];
+      const flash = new D1FlashStore(env.BASIC_FLASH_DB);
+
+      if (sub === "enable" && request.method === "POST") {
+        const vol = await flash.enableVolume(sessionId);
+        return jsonResponse(vol);
+      }
+      if (!sub && request.method === "GET") {
+        const vol = await flash.getVolume(sessionId);
+        return jsonResponse(vol);
+      }
+      if (sub === "files" && request.method === "GET") {
+        const vol = await flash.getVolume(sessionId);
+        return jsonResponse({
+          sessionId,
+          enabled: vol.enabled,
+          capacityBytes: vol.capacityBytes,
+          usedBytes: vol.usedBytes,
+          freeBytes: vol.freeBytes,
+          files: vol.files,
+        });
+      }
+      return jsonResponse({ error: "Method not allowed" }, 405);
+    }
+
+    // Session CPU endpoints
     const match = path.match(/^\/session\/([^/]+)\/(reset|exec|ws)$/);
     if (!match) {
       return jsonResponse({ error: "Not found" }, 404);
@@ -351,11 +473,15 @@ export default {
 
     if (action === "reset" && request.method === "POST") {
       let memoryKb: number = DEFAULT_MEMORY_KB;
+      let flashEnabled: boolean | undefined;
       const rawBody = await request.text();
       if (rawBody.trim().length > 0) {
-        let parsed: { memoryKb?: unknown };
+        let parsed: { memoryKb?: unknown; flashEnabled?: unknown };
         try {
-          parsed = JSON.parse(rawBody) as { memoryKb?: unknown };
+          parsed = JSON.parse(rawBody) as {
+            memoryKb?: unknown;
+            flashEnabled?: unknown;
+          };
         } catch {
           return jsonResponse({ error: "Invalid JSON body" }, 400);
         }
@@ -367,9 +493,17 @@ export default {
             400
           );
         }
+        if (typeof parsed.flashEnabled === "boolean") {
+          flashEnabled = parsed.flashEnabled;
+        } else if (parsed.flashEnabled !== undefined) {
+          return jsonResponse(
+            { error: 'Field "flashEnabled" must be a boolean' },
+            400
+          );
+        }
       }
 
-      const result = await stub.resetSession(sessionId, memoryKb);
+      const result = await stub.resetSession(sessionId, memoryKb, flashEnabled);
       return jsonResponse(result);
     }
 

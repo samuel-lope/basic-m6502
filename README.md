@@ -44,6 +44,9 @@ flowchart LR
 | `0xFF00` | `65280` | `IO_OUTCH` | Write | Envia byte ASCII (7-bit) para `outputBuffer` |
 | `0xFF01` | `65281` | `IO_INCH` | Read | Consome próximo byte da `inputQueue`; se vazia, ativa `waitingForInput = true` |
 | `0xFF02` | `65282` | `IO_STATUS` | Read | Bit 0 (`0x01`): há entrada na fila; Bit 1 (`0x02`): `Ctrl+C` / Break pendente |
+| `0xFF03` | `65283` | `IO_FLASH_CMD` | Write | Dispara operação Flash no D1 (`1=FILES`, `2=SAVE`, `3=LOAD`, `4=KILL`) |
+| `0xFF04` | `65284` | `IO_FLASH_STATUS` | Read | Código de status da última operação Flash (`0=OK`, `1=NO_FLASH`, `2=NOT_FOUND`, `3=FULL`) |
+| `0xFF05` | `65285` | `IO_FLASH_NAME` | Write | Stream de bytes do nome do arquivo `.BAS` terminado em `0x00` |
 
 ---
 
@@ -92,9 +95,15 @@ npm run build:rom
 | `GET` | `/api` | Metadados JSON e lista de endpoints |
 | `GET` | `/docs` | Documentação interativa Swagger UI |
 | `GET` | `/openapi.json` | Especificação OpenAPI 3.0.3 em JSON |
-| `POST` | `/session/:id/reset` | Reinicia CPU/RAM (aceita `{"memoryKb": 8..54}`, padrão `32`), responde aos prompts iniciais e retorna no prompt `OK` |
+| `POST` | `/session/:id/reset` | Reinicia CPU/RAM (aceita `{"memoryKb": 8..54, "flashEnabled": true}`), responde aos prompts iniciais e retorna no prompt `OK` |
 | `POST` | `/session/:id/exec` | Recebe `{"input":"..."}` (com `\r` como Enter), executa até aguardar entrada ou atingir o limite de ciclos |
-| `GET` | `/session/:id/ws` | Upgrade WebSocket (Hibernation API) para sessão em tempo real |
+| `GET` | `/session/:id/ws` | Upgrade WebSocket (Hibernation API) para sessão em tempo real (`?memoryKb=54&flash=1`) |
+| `POST` | `/session/:id/flash/enable` | Anexa Flash Memory fixa de `256 KB` (`262.144` bytes) no Cloudflare D1 à sessão |
+| `GET` | `/session/:id/flash` | Metadados da Flash (`enabled`, `capacityBytes`, `usedBytes`, `freeBytes`, `files`) |
+| `GET` | `/session/:id/flash/files` | Lista arquivos `.BAS` gravados na Flash da sessão |
+| `GET` | `/session/:id/flash/files/:filename` | Lê ou baixa (`?download=1`) um arquivo `.BAS` |
+| `PUT` | `/session/:id/flash/files/:filename` | Cria/edita arquivo `.BAS` (`text/plain` ou `{"content":"..."}`, limite `256 KB`) |
+| `DELETE` | `/session/:id/flash/files/:filename` | Exclui arquivo `.BAS` da Flash |
 
 ### Exemplos `curl`
 

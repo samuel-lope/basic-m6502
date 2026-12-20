@@ -28,6 +28,7 @@ export const OPENAPI_SPEC = {
     { name: "Terminal", description: "Terminal web CRT interativo e Swagger UI" },
     { name: "Meta", description: "Metadados e especificação OpenAPI" },
     { name: "Session", description: "Sessões MOS 6502 persistidas em Durable Object" },
+    { name: "Flash", description: "Flash Memory fixa de 256 KB por sessão no Cloudflare D1 (.BAS)" },
   ],
   paths: {
     "/": {
@@ -282,6 +283,77 @@ export const OPENAPI_SPEC = {
         },
       },
     },
+    "/session/{id}/flash/enable": {
+      post: {
+        tags: ["Flash"],
+        summary: "Anexar Flash Memory fixa de 256 KB à sessão",
+        parameters: [{ $ref: "#/components/parameters/SessionId" }],
+        responses: { "200": { description: "Volume Flash habilitado" } },
+      },
+    },
+    "/session/{id}/flash": {
+      get: {
+        tags: ["Flash"],
+        summary: "Consultar volume Flash (256 KB) e lista de arquivos .BAS",
+        parameters: [{ $ref: "#/components/parameters/SessionId" }],
+        responses: { "200": { description: "Metadados do volume Flash" } },
+      },
+    },
+    "/session/{id}/flash/files": {
+      get: {
+        tags: ["Flash"],
+        summary: "Listar arquivos .BAS da Flash",
+        parameters: [{ $ref: "#/components/parameters/SessionId" }],
+        responses: { "200": { description: "Lista de arquivos .BAS" } },
+      },
+    },
+    "/session/{id}/flash/files/{filename}": {
+      get: {
+        tags: ["Flash"],
+        summary: "Ler ou baixar (?download=1) arquivo .BAS",
+        parameters: [
+          { $ref: "#/components/parameters/SessionId" },
+          { name: "filename", in: "path", required: true, schema: { type: "string", example: "DEMO.BAS" } },
+          { name: "download", in: "query", required: false, schema: { type: "string", enum: ["1"] } },
+        ],
+        responses: { "200": { description: "Conteúdo .BAS" }, "404": { description: "Arquivo não encontrado" } },
+      },
+      put: {
+        tags: ["Flash"],
+        summary: "Criar, enviar ou editar arquivo .BAS (limite 256 KB)",
+        parameters: [
+          { $ref: "#/components/parameters/SessionId" },
+          { name: "filename", in: "path", required: true, schema: { type: "string", example: "DEMO.BAS" } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["content"],
+                properties: { content: { type: "string", example: '10 PRINT "OLA"\n20 END\n' } },
+              },
+            },
+            "text/plain": { schema: { type: "string", example: '10 PRINT "OLA"\n20 END\n' } },
+          },
+        },
+        responses: {
+          "200": { description: "Arquivo salvo" },
+          "409": { description: "Flash não habilitada" },
+          "413": { description: "Limite de 256 KB excedido" },
+        },
+      },
+      delete: {
+        tags: ["Flash"],
+        summary: "Excluir arquivo .BAS da Flash",
+        parameters: [
+          { $ref: "#/components/parameters/SessionId" },
+          { name: "filename", in: "path", required: true, schema: { type: "string", example: "DEMO.BAS" } },
+        ],
+        responses: { "200": { description: "Arquivo removido" }, "404": { description: "Arquivo não encontrado" } },
+      },
+    },
   },
   components: {
     parameters: {
@@ -307,6 +379,10 @@ export const OPENAPI_SPEC = {
             maximum: 54,
             default: 32,
             example: 54,
+          },
+          flashEnabled: {
+            type: "boolean",
+            example: true,
           },
         },
       },

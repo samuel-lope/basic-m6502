@@ -96,12 +96,14 @@ Esta documentação detalha **todos os comandos, operadores, funções e código
 
 ---
 
-### Armazenamento (Stubs nesta Build)
+### Armazenamento e Flash Memory (`.BAS` no Cloudflare D1 — `256 KB`)
 
-| Comando | Sintaxe | Descrição |
-| --- | --- | --- |
-| `LOAD` | `LOAD` | Stub (`RTS`) na build serial do Worker — retorna imediatamente sem efeito |
-| `SAVE` | `SAVE` | Stub (`RTS`) na build serial do Worker — retorna imediatamente sem efeito |
+| Comando | Sintaxe | Descrição | Exemplo |
+| --- | --- | --- | --- |
+| `FILES` | `FILES` | Lista todos os arquivos `.BAS` gravados na Flash da sessão e o espaço usado/livre | `FILES` |
+| `SAVE` | `SAVE "<nome.bas>"` | Detokeniza o programa atual na RAM e salva como `.BAS` na Flash (`256 KB`) | `SAVE "DEMO.BAS"` |
+| `LOAD` | `LOAD "<nome.bas>"` | Carrega e tokeniza um `.BAS` da Flash para a RAM (executa `NEW` antes) | `LOAD "DEMO.BAS"` |
+| `KILL` | `KILL "<nome.bas>"` | Remove um arquivo `.BAS` da Flash da sessão | `KILL "DEMO.BAS"` |
 
 ---
 

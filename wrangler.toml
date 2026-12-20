@@ -12,6 +12,12 @@ enabled = true
 name = "BASIC_SESSION"
 class_name = "BasicSessionDO"
 
+[[d1_databases]]
+binding = "BASIC_FLASH_DB"
+database_name = "basic-m6502-flash"
+database_id = "0ad7c0a1-3a95-4a11-8adf-7ab05bb49dc8"
+migrations_dir = "migrations"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["BasicSessionDO"]
