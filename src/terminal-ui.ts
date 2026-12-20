@@ -66,7 +66,7 @@ export const TERMINAL_HTML = `<!doctype html>
       gap: 4px;
       color: var(--fg-dim);
     }
-    input[type="text"], button {
+    input[type="text"], select, button {
       font-family: var(--mono);
       font-size: 12px;
       background: #060a07;
@@ -147,6 +147,13 @@ export const TERMINAL_HTML = `<!doctype html>
       <label>Session
         <input id="sessionId" type="text" value="demo" size="10" />
       </label>
+      <label>RAM
+        <select id="memoryKb">
+          <option value="32" selected>32 KB (Padrão)</option>
+          <option value="48">48 KB</option>
+          <option value="54">54 KB (Máx.)</option>
+        </select>
+      </label>
       <button id="btnConnect" type="button">Connect</button>
       <button id="btnReset" type="button">Reset</button>
       <button id="btnBreak" type="button">Break (Ctrl+C)</button>
@@ -176,6 +183,7 @@ export const TERMINAL_HTML = `<!doctype html>
     const viewport = document.getElementById("viewport");
     const cmdInput = document.getElementById("cmd");
     const sessionInput = document.getElementById("sessionId");
+    const memorySelect = document.getElementById("memoryKb");
     const upperToggle = document.getElementById("upperToggle");
     const dot = document.getElementById("dot");
     const statusText = document.getElementById("statusText");
@@ -206,8 +214,9 @@ export const TERMINAL_HTML = `<!doctype html>
         ws = null;
       }
       const sid = encodeURIComponent(currentSession());
+      const mem = encodeURIComponent(memorySelect.value);
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const url = proto + "//" + location.host + "/session/" + sid + "/ws";
+      const url = proto + "//" + location.host + "/session/" + sid + "/ws?memoryKb=" + mem;
       setStatus("", "connecting");
       ws = new WebSocket(url);
 
@@ -221,12 +230,20 @@ export const TERMINAL_HTML = `<!doctype html>
           const msg = JSON.parse(ev.data);
           if (msg.type === "output") {
             appendOutput(msg.output);
+            if (msg.memoryKb) {
+              memorySelect.value = String(msg.memoryKb);
+            }
             if (msg.pc) {
-              cpuMeta.textContent = "· PC " + msg.pc + " · " + msg.cycles + " cyc";
+              cpuMeta.textContent = "· " + (msg.memoryKb || memorySelect.value) + " KB · PC " + msg.pc + " · " + msg.cycles + " cyc";
             }
           } else if (msg.type === "ready") {
-            appendOutput("\\n[session '" + msg.sessionId + "' ready]\\nOK\\n");
-            if (msg.pc) cpuMeta.textContent = "· PC " + msg.pc;
+            if (msg.memoryKb) {
+              memorySelect.value = String(msg.memoryKb);
+            }
+            appendOutput("\\n[session '" + msg.sessionId + "' (" + (msg.memoryKb || memorySelect.value) + " KB) ready]\\nOK\\n");
+            if (msg.pc) cpuMeta.textContent = "· " + (msg.memoryKb || memorySelect.value) + " KB · PC " + msg.pc;
+          } else if (msg.type === "error") {
+            appendOutput("\\n[error: " + msg.error + "]\\n");
           }
         } catch {
           appendOutput(String(ev.data));
@@ -270,7 +287,7 @@ export const TERMINAL_HTML = `<!doctype html>
 
     document.getElementById("btnReset").addEventListener("click", () => {
       screen.textContent = "";
-      sendRaw(JSON.stringify({ type: "reset" }));
+      sendRaw(JSON.stringify({ type: "reset", memoryKb: Number(memorySelect.value) }));
       cmdInput.focus();
     });
 

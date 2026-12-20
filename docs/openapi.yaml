@@ -10,7 +10,8 @@ info:
     ### Notas de Protocolo
     - **Sessões isoladas:** cada `:id` de sessão mapeia deterministicamente para uma instância única do `BasicSessionDO` via `getByName(id)`.
     - **Quebra de linha:** o interpretador espera `CR` (`\r`, `0x0D`) como Enter. O barramento (`Bus.enqueueInput`) normaliza `\n` para `\r`.
-    - **Parada inteligente:** a CPU interrompe imediatamente quando tenta ler `IO_INCH` (`$D001`) com a fila de entrada vazia (`stopReason: "waiting_for_input"`), ou ao atingir o orçamento de `500.000` ciclos por requisição (`stopReason: "cycle_budget_exceeded"`).
+    - **Parada inteligente:** a CPU interrompe imediatamente quando tenta ler `IO_INCH` (`$FF01`) com a fila de entrada vazia (`stopReason: "waiting_for_input"`), ou ao atingir o orçamento de `500.000` ciclos por requisição (`stopReason: "cycle_budget_exceeded"`).
+    - **Expansão de memória:** cada sessão pode ser iniciada com `memoryKb` entre `8` e `54` KB (padrão `32` KB = `31999 BYTES FREE`; máximo `54` KB = `54527 BYTES FREE`).
     - **Caixa alta:** palavras-chave do BASIC devem ser enviadas em MAIÚSCULAS (`PRINT`, `FOR`, `RUN`).
 servers:
   - url: https://msbasic.samuellopes.com.br
@@ -99,12 +100,27 @@ paths:
       tags: [Session]
       summary: Reiniciar máquina 6502 e inicializar o BASIC
       description: |
-        Reinicia a RAM (32 KB), os registradores da CPU e executa o vetor `RESET` (`$FFFC`).
+        Reinicia a RAM (configurável entre `8` KB e `54` KB; padrão `32` KB), os registradores da CPU e executa o vetor `RESET` (`$FFFC`).
         Responde automaticamente aos prompts de cold boot (`MEMORY SIZE?` e `TERMINAL WIDTH?`)
-        usando até `2.000.000` ciclos por etapa, persiste o estado no SQLite do Durable Object
+        usando até `4.000.000` ciclos por etapa, persiste o estado no SQLite do Durable Object
         e retorna no prompt `OK`.
       parameters:
         - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetRequest"
+            examples:
+              default_32kb:
+                summary: Padrão (32 KB / 31999 bytes livres)
+                value:
+                  memoryKb: 32
+              expanded_54kb:
+                summary: Expansão máxima (54 KB / 54527 bytes livres)
+                value:
+                  memoryKb: 54
       responses:
         "200":
           description: Máquina reiniciada e pronta para receber comandos no prompt `OK`
@@ -112,12 +128,33 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ExecResponse"
+              examples:
+                default_32kb:
+                  summary: Boot padrão 32 KB
+                  value:
+                    sessionId: demo
+                    memoryKb: 32
+                    output: "\r\nMEMORY SIZE? \r\nTERMINAL WIDTH? \r\n\r\n 31999 BYTES FREE\r\n\r\nOSI 6502 BASIC VERSION 1.0 REV 3.2\r\nCOPYRIGHT 1977 BY MICROSOFT CO.\r\n\r\nOK\r\n"
+                    stopReason: waiting_for_input
+                    cycles: 1268424
+                    pc: "0xff14"
+                expanded_54kb:
+                  summary: Boot expandido 54 KB
+                  value:
+                    sessionId: demo
+                    memoryKb: 54
+                    output: "\r\nMEMORY SIZE? \r\nTERMINAL WIDTH? \r\n\r\n 54527 BYTES FREE\r\n\r\nOSI 6502 BASIC VERSION 1.0 REV 3.2\r\nCOPYRIGHT 1977 BY MICROSOFT CO.\r\n\r\nOK\r\n"
+                    stopReason: waiting_for_input
+                    cycles: 2158824
+                    pc: "0xff14"
+        "400":
+          description: Valor de `memoryKb` inválido (fora de 8..54) ou JSON malformado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
               example:
-                sessionId: demo
-                output: "\r\nMEMORY SIZE? \r\nTERMINAL WIDTH? \r\n\r\n 31999 BYTES FREE\r\n\r\nOSI 6502 BASIC VERSION 1.0 REV 3.2\r\nCOPYRIGHT 1977 BY MICROSOFT CO.\r\n\r\nOK\r\n"
-                stopReason: waiting_for_input
-                cycles: 1268424
-                pc: "0xd014"
+                error: memoryKb must be an integer between 8 and 54, got 64
         "405":
           description: Método HTTP não permitido (use `POST`)
           content:
@@ -132,7 +169,7 @@ paths:
       tags: [Session]
       summary: Enviar comandos ou programas BASIC para execução
       description: |
-        Enfileira os bytes ASCII de `input` no registrador `IO_INCH` (`0xD001`) e executa a CPU 6502
+        Enfileira os bytes ASCII de `input` no registrador `IO_INCH` (`0xFF01`) e executa a CPU 6502
         até que o BASIC aguarde nova entrada (`waiting_for_input`) ou atinja o orçamento de
         `500.000` ciclos (`cycle_budget_exceeded`). Se a sessão ainda não tiver sido inicializada,
         o cold boot ocorre automaticamente antes da execução.
@@ -230,14 +267,23 @@ paths:
         `BasicSessionDO`.
 
         ### Frames enviados pelo cliente (Client -> Server)
-        - **Texto bruto:** enviado diretamente para `IO_INCH` (`0xD001`), ex.: `"PRINT 2+2\r"` ou `"\u0003"` (`Ctrl+C`).
-        - **Controle JSON:** `{"type":"reset"}` reinicia a sessão e retorna o banner inicial.
+        - **Texto bruto:** enviado diretamente para `IO_INCH` (`0xFF01`), ex.: `"PRINT 2+2\r"` ou `"\u0003"` (`Ctrl+C`).
+        - **Controle JSON:** `{"type":"reset","memoryKb":54}` reinicia a sessão (com RAM opcional de `8` a `54` KB) e retorna o banner inicial.
 
         ### Frames recebidos pelo cliente (Server -> Client)
-        - `WsReadyFrame` (`{"type":"ready","sessionId":"demo","pc":"0xd014"}`) ao reconectar a uma sessão já iniciada.
+        - `WsReadyFrame` (`{"type":"ready","sessionId":"demo","memoryKb":54,"pc":"0xff14"}`) ao reconectar a uma sessão já iniciada.
         - `WsOutputFrame` (`{"type":"output", ...ExecResponse}`) com a saída acumulada após boot, reset ou comando.
       parameters:
         - $ref: "#/components/parameters/SessionId"
+        - name: memoryKb
+          in: query
+          required: false
+          description: Tamanho inicial da RAM em KB (`8` a `54`, padrão `32`) quando a sessão ainda não foi inicializada
+          schema:
+            type: integer
+            minimum: 8
+            maximum: 54
+            default: 32
         - name: Upgrade
           in: header
           required: true
@@ -291,6 +337,17 @@ components:
         - `waiting_for_input`: CPU pausou aguardando próximo byte em `IO_INCH` (`0xD001`).
         - `cycle_budget_exceeded`: orçamento de `500.000` ciclos atingido (ex.: loop infinito).
 
+    ResetRequest:
+      type: object
+      properties:
+        memoryKb:
+          type: integer
+          minimum: 8
+          maximum: 54
+          default: 32
+          description: Tamanho da RAM da sessão em KB (`32` = `31999 BYTES FREE`, `54` = `54527 BYTES FREE`).
+          example: 54
+
     ExecRequest:
       type: object
       required: [input]
@@ -302,11 +359,16 @@ components:
 
     ExecResponse:
       type: object
-      required: [sessionId, output, stopReason, cycles, pc]
+      required: [sessionId, memoryKb, output, stopReason, cycles, pc]
       properties:
         sessionId:
           type: string
           example: demo
+        memoryKb:
+          type: integer
+          minimum: 8
+          maximum: 54
+          example: 32
         output:
           type: string
           description: Saída ASCII acumulada de `IO_OUTCH` (`0xD000`) durante este turno.
@@ -351,10 +413,15 @@ components:
         type:
           type: string
           enum: [reset]
+        memoryKb:
+          type: integer
+          minimum: 8
+          maximum: 54
+          example: 54
 
     WsReadyFrame:
       type: object
-      required: [type, sessionId, pc]
+      required: [type, sessionId, memoryKb, pc]
       properties:
         type:
           type: string
@@ -362,9 +429,12 @@ components:
         sessionId:
           type: string
           example: demo
+        memoryKb:
+          type: integer
+          example: 54
         pc:
           type: string
-          example: "0xd014"
+          example: "0xff14"
 
     WsOutputFrame:
       allOf:

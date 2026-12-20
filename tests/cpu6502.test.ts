@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { Bus, IO_INCH, IO_OUTCH, IO_STATUS } from "../src/bus";
+import {
+  Bus,
+  IO_INCH,
+  IO_OUTCH,
+  IO_STATUS,
+  ROM_BASE,
+  ROM_SIZE,
+} from "../src/bus";
 import {
   CPU6502,
   FLAG_C,
@@ -9,15 +16,15 @@ import {
   FLAG_Z,
 } from "../src/cpu6502";
 
-function makeTestROM(program: number[], startAddr = 0x8000): Uint8Array {
-  const rom = new Uint8Array(0x8000).fill(0xea); // NOP fill
-  const offset = startAddr - 0x8000;
+function makeTestROM(program: number[], startAddr = ROM_BASE): Uint8Array {
+  const rom = new Uint8Array(ROM_SIZE).fill(0xea); // NOP fill
+  const offset = startAddr - ROM_BASE;
   for (let i = 0; i < program.length; i++) {
     rom[offset + i] = program[i]!;
   }
   // RESET vector at $FFFC/$FFFD
-  rom[0x7ffc] = startAddr & 0xff;
-  rom[0x7ffd] = (startAddr >> 8) & 0xff;
+  rom[0x27fc] = startAddr & 0xff;
+  rom[0x27fd] = (startAddr >> 8) & 0xff;
   return rom;
 }
 
@@ -67,10 +74,10 @@ describe("CPU6502 & Bus", () => {
   });
 
   it("handles stack operations (PHA/PLA/JSR/RTS)", () => {
-    // $8000: JSR $8006; STA $20; NOP
-    // $8006: LDA #$77; PHA; LDA #$00; PLA; RTS
+    // $D800: JSR $D806; STA $20; NOP
+    // $D806: LDA #$77; PHA; LDA #$00; PLA; RTS
     const rom = makeTestROM([
-      0x20, 0x06, 0x80, // JSR $8006
+      0x20, 0x06, 0xd8, // JSR $D806
       0x85, 0x20,       // STA $20
       0xea,             // NOP
       0xa9, 0x77,       // LDA #$77
@@ -146,22 +153,22 @@ describe("CPU6502 & Bus", () => {
   });
 
   it("handles Memory-Mapped I/O (OUTCH, INCH, STATUS) and smart halt on empty queue", () => {
-    // $8000: LDA $D001 (INCH); STA $D000 (OUTCH); LDA $D002 (STATUS); STA $30
+    // $D800: LDA $FF01 (INCH); STA $FF00 (OUTCH); LDA $FF02 (STATUS); STA $30
     const rom = makeTestROM([
-      0xad, IO_INCH & 0xff, IO_INCH >> 8,     // LDA $D001
-      0x8d, IO_OUTCH & 0xff, IO_OUTCH >> 8,   // STA $D000
-      0xad, IO_STATUS & 0xff, IO_STATUS >> 8, // LDA $D002
+      0xad, IO_INCH & 0xff, IO_INCH >> 8,     // LDA $FF01
+      0x8d, IO_OUTCH & 0xff, IO_OUTCH >> 8,   // STA $FF00
+      0xad, IO_STATUS & 0xff, IO_STATUS >> 8, // LDA $FF02
       0x85, 0x30,                             // STA $30
     ]);
     const bus = new Bus(rom);
     const cpu = new CPU6502(bus);
     cpu.reset();
 
-    // First attempt with empty inputQueue -> halts and rolls back PC to $8000
+    // First attempt with empty inputQueue -> halts and rolls back PC to $D800
     const c1 = cpu.step();
     expect(c1).toBe(0);
     expect(bus.waitingForInput).toBe(true);
-    expect(cpu.pc).toBe(0x8000);
+    expect(cpu.pc).toBe(ROM_BASE);
 
     // Enqueue "AB" and resume
     bus.enqueueInput("AB");
@@ -190,5 +197,20 @@ describe("CPU6502 & Bus", () => {
     cpu2.deserializeState(saved);
 
     expect(cpu2.serializeState()).toEqual(saved);
+  });
+
+  it("supports configurable RAM sizes from 8 KB to 54 KB with open-bus above RAM", () => {
+    const rom = makeTestROM([]);
+    const bus32 = new Bus(rom, 32);
+    bus32.write(0x8000, 0x42);
+    expect(bus32.read(0x8000)).toBe(0xff);
+
+    const bus54 = new Bus(rom, 54);
+    bus54.write(0xd7ff, 0x42);
+    expect(bus54.read(0xd7ff)).toBe(0x42);
+    expect(bus54.getMemoryKb()).toBe(54);
+
+    expect(() => new Bus(rom, 55)).toThrow();
+    expect(() => new Bus(rom, 7)).toThrow();
   });
 });

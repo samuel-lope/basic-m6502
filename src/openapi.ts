@@ -6,7 +6,8 @@ export const OPENAPI_SPEC = {
     description:
       "API HTTP e WebSocket para interação em tempo real com o emulador MOS 6502 executando OSI 6502 BASIC Version 1.0 Rev 3.2 (mist64/msbasic) em Cloudflare Workers com Durable Objects (SQLite).\n\n" +
       "- **Quebra de linha:** envie `\\r` (CR, `0x0D`) como Enter (`\\n` é normalizado para `\\r`).\n" +
-      "- **Parada inteligente:** a CPU pausa ao ler `IO_INCH` (`0xD001`) com fila vazia (`waiting_for_input`) ou ao atingir `500.000` ciclos (`cycle_budget_exceeded`).\n" +
+      "- **Parada inteligente:** a CPU pausa ao ler `IO_INCH` (`0xFF01`) com fila vazia (`waiting_for_input`) ou ao atingir `500.000` ciclos (`cycle_budget_exceeded`).\n" +
+      "- **Expansão de memória:** `memoryKb` configurável por sessão de `8` a `54` KB (padrão `32` KB = `31999 BYTES FREE`; máximo `54` KB = `54527 BYTES FREE`).\n" +
       "- **Caixa alta:** palavras-chave BASIC devem estar em MAIÚSCULAS.",
   },
   servers: [
@@ -102,8 +103,20 @@ export const OPENAPI_SPEC = {
         tags: ["Session"],
         summary: "Reiniciar máquina 6502 e inicializar o BASIC",
         description:
-          "Reinicia RAM (32 KB) e CPU, responde automaticamente `MEMORY SIZE?` e `TERMINAL WIDTH?`, persiste o estado no SQLite do Durable Object e retorna no prompt `OK`.",
+          "Reinicia RAM (`8`–`54` KB, padrão `32` KB) e CPU, responde automaticamente `MEMORY SIZE?` e `TERMINAL WIDTH?`, persiste o estado no SQLite do Durable Object e retorna no prompt `OK`.",
         parameters: [{ $ref: "#/components/parameters/SessionId" }],
+        requestBody: {
+          required: false,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ResetRequest" },
+              examples: {
+                default_32kb: { summary: "Padrão 32 KB", value: { memoryKb: 32 } },
+                expanded_54kb: { summary: "Expansão máxima 54 KB", value: { memoryKb: 54 } },
+              },
+            },
+          },
+        },
         responses: {
           "200": {
             description: "Máquina reiniciada no prompt OK",
@@ -112,12 +125,22 @@ export const OPENAPI_SPEC = {
                 schema: { $ref: "#/components/schemas/ExecResponse" },
                 example: {
                   sessionId: "demo",
+                  memoryKb: 54,
                   output:
-                    "\r\nMEMORY SIZE? \r\nTERMINAL WIDTH? \r\n\r\n 31999 BYTES FREE\r\n\r\nOSI 6502 BASIC VERSION 1.0 REV 3.2\r\nCOPYRIGHT 1977 BY MICROSOFT CO.\r\n\r\nOK\r\n",
+                    "\r\nMEMORY SIZE? \r\nTERMINAL WIDTH? \r\n\r\n 54527 BYTES FREE\r\n\r\nOSI 6502 BASIC VERSION 1.0 REV 3.2\r\nCOPYRIGHT 1977 BY MICROSOFT CO.\r\n\r\nOK\r\n",
                   stopReason: "waiting_for_input",
-                  cycles: 1268424,
-                  pc: "0xd014",
+                  cycles: 2158824,
+                  pc: "0xff14",
                 },
+              },
+            },
+          },
+          "400": {
+            description: "memoryKb inválido (fora de 8..54)",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+                example: { error: "memoryKb must be an integer between 8 and 54, got 64" },
               },
             },
           },
@@ -138,7 +161,7 @@ export const OPENAPI_SPEC = {
         tags: ["Session"],
         summary: "Executar comandos ou programas BASIC",
         description:
-          "Enfileira `input` em `IO_INCH` (`0xD001`) e executa até aguardar entrada (`waiting_for_input`) ou atingir `500.000` ciclos (`cycle_budget_exceeded`).",
+          "Enfileira `input` em `IO_INCH` (`0xFF01`) e executa até aguardar entrada (`waiting_for_input`) ou atingir `500.000` ciclos (`cycle_budget_exceeded`).",
         parameters: [{ $ref: "#/components/parameters/SessionId" }],
         requestBody: {
           required: true,
@@ -228,9 +251,16 @@ export const OPENAPI_SPEC = {
         tags: ["Session"],
         summary: "WebSocket em tempo real (Hibernation API)",
         description:
-          "Upgrade WebSocket para a sessão `BasicSessionDO`. Envie texto bruto (ex.: `PRINT 2+2\\r`, `\\u0003`) ou `{\"type\":\"reset\"}`. Recebe frames JSON `{\"type\":\"ready\",...}` ou `{\"type\":\"output\",...}`.",
+          "Upgrade WebSocket para a sessão `BasicSessionDO`. Envie texto bruto (ex.: `PRINT 2+2\\r`, `\\u0003`) ou `{\"type\":\"reset\",\"memoryKb\":54}`. Recebe frames JSON `{\"type\":\"ready\",...}` ou `{\"type\":\"output\",...}`.",
         parameters: [
           { $ref: "#/components/parameters/SessionId" },
+          {
+            name: "memoryKb",
+            in: "query",
+            required: false,
+            description: "Tamanho inicial da RAM em KB (8..54, padrão 32)",
+            schema: { type: "integer", minimum: 8, maximum: 54, default: 32 },
+          },
           {
             name: "Upgrade",
             in: "header",
@@ -268,6 +298,18 @@ export const OPENAPI_SPEC = {
         type: "string",
         enum: ["waiting_for_input", "cycle_budget_exceeded"],
       },
+      ResetRequest: {
+        type: "object",
+        properties: {
+          memoryKb: {
+            type: "integer",
+            minimum: 8,
+            maximum: 54,
+            default: 32,
+            example: 54,
+          },
+        },
+      },
       ExecRequest: {
         type: "object",
         required: ["input"],
@@ -277,13 +319,14 @@ export const OPENAPI_SPEC = {
       },
       ExecResponse: {
         type: "object",
-        required: ["sessionId", "output", "stopReason", "cycles", "pc"],
+        required: ["sessionId", "memoryKb", "output", "stopReason", "cycles", "pc"],
         properties: {
           sessionId: { type: "string", example: "demo" },
+          memoryKb: { type: "integer", minimum: 8, maximum: 54, example: 32 },
           output: { type: "string", example: "PRINT 2+2\r\n 4 \r\n\r\nOK\r\n" },
           stopReason: { $ref: "#/components/schemas/StopReason" },
           cycles: { type: "integer", minimum: 0, example: 20186 },
-          pc: { type: "string", example: "0xd014" },
+          pc: { type: "string", example: "0xff14" },
         },
       },
       ApiInfoResponse: {

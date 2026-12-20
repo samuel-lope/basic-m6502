@@ -30,20 +30,20 @@ flowchart LR
 | --- | --- | --- | --- |
 | `0x0000`–`0x00FF` | 256 B | RAM (RW) | Zero Page (variáveis internas e ponteiros do BASIC) |
 | `0x0100`–`0x01FF` | 256 B | RAM (RW) | Hardware Stack do 6502 (`$0100`–`$01FF`) |
-| `0x0200`–`0x7FFF` | ~31,5 KB | RAM (RW) | Buffer de entrada (`$0200`) e memória de programa/variáveis BASIC (`$0300`–`$7FFF`) |
-| `0x8000`–`0xCFFF` | 20 KB | ROM (RO) | Código-objeto e tabelas do Microsoft BASIC 6502 (`msbasic`) |
-| `0xD000`–`0xD00F` | 16 B | MMIO | Registradores de I/O mapeados em memória (`OUTCH`, `INCH`, `STATUS`) |
-| `0xD010`–`0xFFEA` | ~12 KB | ROM (RO) | Stubs de BIOS (`CHROUT`, `CHRIN`, `ISCNTC_BIOS`, `RESET_HANDLER`) |
+| `0x0200`–`0xD7FF` | até 53,5 KB | RAM (RW) | RAM configurável por sessão (`8`–`54 KB`; padrão `32 KB` até `$7FFF`, máx. `54 KB` até `$D7FF`) |
+| `0xD800`–`0xFEFF` | ~9,75 KB | ROM (RO) | Código-objeto e tabelas do Microsoft BASIC 6502 (`msbasic`) |
+| `0xFF00`–`0xFF0F` | 16 B | MMIO | Registradores de I/O mapeados em memória (`OUTCH`, `INCH`, `STATUS`) |
+| `0xFF10`–`0xFFEA` | 219 B | ROM (RO) | Stubs de BIOS (`CHROUT`, `CHRIN`, `ISCNTC_BIOS`, `RESET_HANDLER`) |
 | `0xFFEB`–`0xFFF9` | 15 B | ROM (RO) | Tabela de saltos `MONVEC` esperada pelo perfil `osi` |
 | `0xFFFA`–`0xFFFF` | 6 B | ROM (RO) | Vetores de hardware (`NMI`, `RESET`, `IRQ`) |
 
-### Registradores MMIO (`0xD000`–`0xD00F`)
+### Registradores MMIO (`0xFF00`–`0xFF0F`)
 
 | Endereço | Decimal | Nome | Acesso | Comportamento |
 | --- | --- | --- | --- | --- |
-| `0xD000` | `53248` | `IO_OUTCH` | Write | Envia byte ASCII (7-bit) para `outputBuffer` |
-| `0xD001` | `53249` | `IO_INCH` | Read | Consome próximo byte da `inputQueue`; se vazia, ativa `waitingForInput = true` |
-| `0xD002` | `53250` | `IO_STATUS` | Read | Bit 0 (`0x01`): há entrada na fila; Bit 1 (`0x02`): `Ctrl+C` / Break pendente |
+| `0xFF00` | `65280` | `IO_OUTCH` | Write | Envia byte ASCII (7-bit) para `outputBuffer` |
+| `0xFF01` | `65281` | `IO_INCH` | Read | Consome próximo byte da `inputQueue`; se vazia, ativa `waitingForInput = true` |
+| `0xFF02` | `65282` | `IO_STATUS` | Read | Bit 0 (`0x01`): há entrada na fila; Bit 1 (`0x02`): `Ctrl+C` / Break pendente |
 
 ---
 
@@ -57,7 +57,7 @@ Este projeto utiliza o port fiel [`mist64/msbasic`](https://github.com/mist64/ms
 - `asm/basic.cfg` — Script de linker `ld65` definindo os segmentos `ZP`, `RAM`, `ROM`, `IO_HOLE`, `BIOS`, `MONVEC` e `HWVEC`.
 - `asm/cf_basic.s` — Unidade wrapper que inclui `msbasic.s` e `io_stubs.s`.
 - `asm/io_stubs.s` — Implementa `CHROUT`, `CHRIN`, `ISCNTC_BIOS`, `RESET_HANDLER` e os vetores em `$FFEB`–`$FFFF`.
-- `scripts/build-rom.sh` — Monta com `ca65`/`ld65`, gera `build/basic.bin` (exatos `32.768` bytes) e executa `scripts/embed-rom.ts`.
+- `scripts/build-rom.sh` — Monta com `ca65`/`ld65`, gera `build/basic.bin` (exatos `10.240` bytes em `$D800`–`$FFFF`) e executa `scripts/embed-rom.ts`.
 - `scripts/embed-rom.ts` — Codifica `build/basic.bin` em Base64 dentro de `src/rom.ts` (decodificado via `atob()`, sem dependências Node.js).
 
 Pré-requisito para reconstruir a ROM (`cc65`):
@@ -92,15 +92,17 @@ npm run build:rom
 | `GET` | `/api` | Metadados JSON e lista de endpoints |
 | `GET` | `/docs` | Documentação interativa Swagger UI |
 | `GET` | `/openapi.json` | Especificação OpenAPI 3.0.3 em JSON |
-| `POST` | `/session/:id/reset` | Reinicia a CPU/RAM, responde aos prompts iniciais (`MEMORY SIZE?` / `TERMINAL WIDTH?`) e retorna no prompt `OK` |
+| `POST` | `/session/:id/reset` | Reinicia CPU/RAM (aceita `{"memoryKb": 8..54}`, padrão `32`), responde aos prompts iniciais e retorna no prompt `OK` |
 | `POST` | `/session/:id/exec` | Recebe `{"input":"..."}` (com `\r` como Enter), executa até aguardar entrada ou atingir o limite de ciclos |
 | `GET` | `/session/:id/ws` | Upgrade WebSocket (Hibernation API) para sessão em tempo real |
 
 ### Exemplos `curl`
 
 ```bash
-# 1. Inicializar / resetar sessão
-curl -X POST https://msbasic.samuellopes.com.br/session/demo/reset
+# 1. Inicializar / resetar sessão (padrão 32 KB, ou {"memoryKb":54} para 54527 BYTES FREE)
+curl -X POST https://msbasic.samuellopes.com.br/session/demo/reset \
+  -H "Content-Type: application/json" \
+  -d '{"memoryKb":54}'
 
 # 2. Executar comando imediato
 curl -X POST https://msbasic.samuellopes.com.br/session/demo/exec \

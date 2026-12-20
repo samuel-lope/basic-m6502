@@ -1,15 +1,15 @@
 ; ============================================================================
 ; Memory-Mapped I/O Stubs & Reset Vectors for Cloudflare Worker 6502 BASIC
 ; ============================================================================
-; I/O Register Map ($D000-$D00F, intercepted by src/bus.ts):
-;   $D000 (IO_OUTCH)  - Write: append ASCII byte to outputBuffer
-;   $D001 (IO_INCH)   - Read:  pop ASCII byte from inputQueue (halts if empty)
-;   $D002 (IO_STATUS) - Read:  bit 0 = input available, bit 1 = Ctrl-C/break
+; I/O Register Map ($FF00-$FF0F, intercepted by src/bus.ts):
+;   $FF00 (IO_OUTCH)  - Write: append ASCII byte to outputBuffer
+;   $FF01 (IO_INCH)   - Read:  pop ASCII byte from inputQueue (halts if empty)
+;   $FF02 (IO_STATUS) - Read:  bit 0 = input available, bit 1 = Ctrl-C/break
 ; ============================================================================
 
-IO_OUTCH  = $D000
-IO_INCH   = $D001
-IO_STATUS = $D002
+IO_OUTCH  = $FF00
+IO_INCH   = $FF01
+IO_STATUS = $FF02
 
 .segment "BIOS"
 

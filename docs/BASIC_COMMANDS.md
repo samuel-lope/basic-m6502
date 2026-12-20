@@ -6,7 +6,7 @@ Esta documentação detalha **todos os comandos, operadores, funções e código
 
 ## 1. Características desta Versão
 
-- **Banner de boot:** `31999 BYTES FREE / OSI 6502 BASIC VERSION 1.0 REV 3.2 / COPYRIGHT 1977 BY MICROSOFT CO.`
+- **Banner de boot:** `31999 BYTES FREE` (padrão 32 KB) ou até `54527 BYTES FREE` (expansão 54 KB) — `OSI 6502 BASIC VERSION 1.0 REV 3.2 / COPYRIGHT 1977 BY MICROSOFT CO.`
 - **Caixa alta obrigatória:** palavras-chave e variáveis devem ser digitadas em **MAIÚSCULAS** (`PRINT`, não `print`). O terminal web possui o toggle `UPPERCASE` ativado por padrão.
 - **Precisão numérica:** ponto flutuante Microsoft de 4 bytes (`BYTES_FP = 4`, ~6 dígitos significativos).
 - **Variáveis:** nomes de 1 ou 2 caracteres alfanuméricos significativos (ex.: `A`, `A1`, `SUM`). Sufixo `$` indica string (`A$`); sem sufixo indica número real (`A`).
@@ -86,13 +86,13 @@ Esta documentação detalha **todos os comandos, operadores, funções e código
 
 | Comando | Sintaxe | Descrição | Exemplo |
 | --- | --- | --- | --- |
-| `POKE` | `POKE <end>, <byte>` | Escreve um byte (`0`–`255`) no endereço decimal especificado (`0`–`65535`) | `POKE 53248,65` (imprime `A`) |
-| `WAIT` | `WAIT <end>, <mask> [, <xor>]` | Faz polling em `<end>` até `((PEEK(end) XOR xor) AND mask) <> 0` | `WAIT 53250,1` (aguarda byte em `INCH`) |
+| `POKE` | `POKE <end>, <byte>` | Escreve um byte (`0`–`255`) no endereço decimal especificado (`0`–`65535`) | `POKE 65280,65` (imprime `A`) |
+| `WAIT` | `WAIT <end>, <mask> [, <xor>]` | Faz polling em `<end>` até `((PEEK(end) XOR xor) AND mask) <> 0` | `WAIT 65282,1` (aguarda byte em `INCH`) |
 
 > **Endereços MMIO úteis com `PEEK`/`POKE`/`WAIT`:**
-> - `53248` (`$D000`): `IO_OUTCH` (escrita envia caractere ao terminal)
-> - `53249` (`$D001`): `IO_INCH` (leitura consome caractere da fila de entrada)
-> - `53250` (`$D002`): `IO_STATUS` (bit `1` = entrada disponível, bit `2` = Ctrl+C)
+> - `65280` (`$FF00`): `IO_OUTCH` (escrita envia caractere ao terminal)
+> - `65281` (`$FF01`): `IO_INCH` (leitura consome caractere da fila de entrada)
+> - `65282` (`$FF02`): `IO_STATUS` (bit `1` = entrada disponível, bit `2` = Ctrl+C)
 
 ---
 
@@ -204,7 +204,7 @@ Esta build usa mensagens compactas de 2 caracteres no formato `?<COD> ERROR [IN 
 ## 7. Comandos Ausentes nesta Variante (`osi` + `CONFIG_SMALL`)
 
 Para evitar dúvidas ao portar listagens de Commodore 64/PET ou Apple II, os seguintes tokens **não** existem nesta ROM:
-- `GET` (desabilitado por `CONFIG_SMALL` — use `INPUT` ou `PEEK(53249)`/`WAIT 53250,1`)
+- `GET` (desabilitado por `CONFIG_SMALL` — use `INPUT` ou `PEEK(65281)`/`WAIT 65282,1`)
 - `SYS`, `OPEN`, `CLOSE`, `CMD`, `PRINT#`, `INPUT#`, `VERIFY` (específicos de Commodore KERNAL/disco)
 - `CLR` (nesta build o comando chama-se `CLEAR`)
 
@@ -234,10 +234,10 @@ RUN
 RUN
 ```
 
-### Escrita Direta no Registrador MMIO `OUTCH` (`53248`)
+### Escrita Direta no Registrador MMIO `OUTCH` (`65280`)
 ```basic
 10 FOR C=65 TO 90
-20 POKE 53248,C
+20 POKE 65280,C
 30 NEXT C
 40 PRINT
 RUN
