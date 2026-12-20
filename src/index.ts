@@ -15,6 +15,12 @@ import {
   normalizeFilename,
 } from "./flash";
 import { runWithFlashBridge } from "./flash-bridge";
+import {
+  CLOCK_DEFAULT_HZ,
+  CLOCK_TICK_MS,
+  clockBudgetCycles,
+  parseClockHz,
+} from "./clock";
 import { OPENAPI_SPEC, SWAGGER_UI_HTML } from "./openapi";
 import { ROM_DATA } from "./rom";
 import { APP_ICON_SVG, MANIFEST_JSON, TERMINAL_HTML } from "./terminal-ui";
@@ -30,6 +36,7 @@ export interface ExecResult {
   sessionId: string;
   memoryKb: number;
   flashEnabled: boolean;
+  clockHz: number;
   output: string;
   stopReason: StopReason;
   cycles: number;
@@ -78,6 +85,10 @@ export class BasicSessionDO extends DurableObject<Env> {
   private cpu: CPU6502;
   private flash: D1FlashStore;
   private initialized = false;
+  private sessionId = "default";
+  private clockHz = CLOCK_DEFAULT_HZ;
+  private clockRunning = false;
+  private clockLastGrantMs = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -93,7 +104,14 @@ export class BasicSessionDO extends DurableObject<Env> {
           ram BLOB NOT NULL
         )
       `);
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS session_meta (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          meta_json TEXT NOT NULL
+        )
+      `);
       await this.restoreState();
+      this.restoreMeta();
     });
   }
 
@@ -125,11 +143,84 @@ export class BasicSessionDO extends DurableObject<Env> {
     );
   }
 
+  /**
+   * Session metadata that must survive hibernation/eviction alongside the
+   * machine state: the clock configuration and run flag, plus input that was
+   * typed ahead while a clock-paced run is in progress (including a pending
+   * Ctrl+C), which lives only in the bus queues.
+   */
+  private restoreMeta(): void {
+    const rows = this.ctx.storage.sql
+      .exec<{ meta_json: string }>(
+        "SELECT meta_json FROM session_meta WHERE id = 1"
+      )
+      .toArray();
+    if (rows.length === 0 || !rows[0]) {
+      return;
+    }
+    try {
+      const meta = JSON.parse(rows[0].meta_json) as {
+        sessionId?: unknown;
+        clockHz?: unknown;
+        clockRunning?: unknown;
+        inputQueue?: unknown;
+        breakRequested?: unknown;
+      };
+      if (typeof meta.sessionId === "string") {
+        this.sessionId = meta.sessionId;
+      }
+      const hz = parseClockHz(meta.clockHz);
+      if (hz !== undefined) {
+        this.clockHz = hz;
+      }
+      this.clockRunning = meta.clockRunning === true;
+      if (Array.isArray(meta.inputQueue)) {
+        this.bus.restoreInputQueue(
+          meta.inputQueue.filter(
+            (b): b is number => typeof b === "number" && b >= 0 && b <= 0xff
+          )
+        );
+      }
+      if (meta.breakRequested === true) {
+        this.bus.requestBreak();
+      }
+    } catch {
+      // Corrupt metadata must never brick the session; defaults apply.
+    }
+  }
+
+  private persistMeta(): void {
+    const meta = {
+      sessionId: this.sessionId,
+      clockHz: this.clockHz,
+      clockRunning: this.clockRunning,
+      inputQueue: this.bus.peekInputQueue(),
+      breakRequested: this.bus.isBreakRequested(),
+    };
+    this.ctx.storage.sql.exec(
+      `INSERT INTO session_meta (id, meta_json)
+       VALUES (1, ?)
+       ON CONFLICT(id) DO UPDATE SET meta_json = excluded.meta_json`,
+      JSON.stringify(meta)
+    );
+  }
+
+  private persistAll(): void {
+    this.persistState();
+    this.persistMeta();
+  }
+
   public async resetSession(
     sessionId: string,
     memoryKb?: number,
-    flashEnabled?: boolean
+    flashEnabled?: boolean,
+    clockHz?: number
   ): Promise<ExecResult> {
+    this.sessionId = sessionId;
+    await this.stopClock();
+    if (clockHz !== undefined) {
+      this.clockHz = clockHz;
+    }
     if (memoryKb !== undefined) {
       this.bus.setMemoryKb(memoryKb);
     }
@@ -180,13 +271,14 @@ export class BasicSessionDO extends DurableObject<Env> {
       totalCycles += result.cycles;
     }
 
-    this.persistState();
+    this.persistAll();
     const vol = await this.flash.getVolume(sessionId);
 
     return {
       sessionId,
       memoryKb: this.bus.getMemoryKb(),
       flashEnabled: vol.enabled,
+      clockHz: this.clockHz,
       output,
       stopReason: result.stopReason,
       cycles: totalCycles,
@@ -195,6 +287,9 @@ export class BasicSessionDO extends DurableObject<Env> {
   }
 
   public async execInput(sessionId: string, input: string): Promise<ExecResult> {
+    this.sessionId = sessionId;
+    // The burst driver takes over the machine: cancel any clock-paced run.
+    await this.stopClock();
     let prefixOutput = "";
     if (!this.initialized) {
       const boot = await this.resetSession(sessionId);
@@ -212,18 +307,155 @@ export class BasicSessionDO extends DurableObject<Env> {
       this.flash,
       MAX_CYCLES_PER_REQUEST
     );
-    this.persistState();
+    this.persistAll();
     const vol = await this.flash.getVolume(sessionId);
 
     return {
       sessionId,
       memoryKb: this.bus.getMemoryKb(),
       flashEnabled: vol.enabled,
+      clockHz: this.clockHz,
       output: prefixOutput + result.output,
       stopReason: result.stopReason,
       cycles: result.cycles,
       pc: `0x${this.cpu.pc.toString(16).padStart(4, "0")}`,
     };
+  }
+
+  private async stopClock(): Promise<void> {
+    if (this.clockRunning) {
+      this.clockRunning = false;
+      await this.ctx.storage.deleteAlarm();
+    }
+  }
+
+  /**
+   * Clock-paced execution for the WebSocket terminal. The first slice grants
+   * one tick of machine time immediately; if the program is still running
+   * when the grant is spent, an alarm continues it tick by tick, streaming
+   * each slice's output to the connected sockets. Input that arrives while
+   * a paced run is in progress is only enqueued (typed-ahead, like a real
+   * terminal) and consumed by the running program.
+   */
+  public async execPaced(sessionId: string, input: string): Promise<ExecResult> {
+    this.sessionId = sessionId;
+    let prefixOutput = "";
+    if (!this.initialized) {
+      const boot = await this.resetSession(sessionId);
+      prefixOutput = boot.output;
+    }
+
+    this.bus.clearBreak();
+    this.bus.enqueueInput(input);
+
+    const budget = clockBudgetCycles(this.clockHz, CLOCK_TICK_MS);
+    const result = await runWithFlashBridge(
+      sessionId,
+      this.cpu,
+      this.bus,
+      this.flash,
+      budget
+    );
+    await this.afterPacedSlice(result.stopReason);
+    this.persistAll();
+    const vol = await this.flash.getVolume(sessionId);
+
+    return {
+      sessionId,
+      memoryKb: this.bus.getMemoryKb(),
+      flashEnabled: vol.enabled,
+      clockHz: this.clockHz,
+      output: prefixOutput + result.output,
+      stopReason: result.stopReason,
+      cycles: result.cycles,
+      pc: `0x${this.cpu.pc.toString(16).padStart(4, "0")}`,
+    };
+  }
+
+  /** Enqueue input for a clock-paced run already in progress (no execution). */
+  public enqueuePacedInput(sessionId: string, input: string): void {
+    this.sessionId = sessionId;
+    this.bus.enqueueInput(input);
+    this.persistAll();
+  }
+
+  public isClockRunning(): boolean {
+    return this.clockRunning;
+  }
+
+  public getClockHz(): number {
+    return this.clockHz;
+  }
+
+  public async setClockHz(clockHz: number): Promise<void> {
+    this.clockHz = clockHz;
+    if (clockHz <= 0) {
+      // Switching to turbo mid-run: the alarm chain stops; the next input
+      // continues the program in burst mode.
+      await this.stopClock();
+    }
+    this.persistMeta();
+  }
+
+  private async afterPacedSlice(stopReason: StopReason): Promise<void> {
+    if (stopReason === "cycle_budget_exceeded") {
+      this.clockRunning = true;
+      this.clockLastGrantMs = Date.now();
+      await this.ctx.storage.setAlarm(this.clockLastGrantMs + CLOCK_TICK_MS);
+    } else {
+      this.clockRunning = false;
+      // The run is over; a break that arrived too late to be seen by the
+      // program is stale now (burst mode clears it on the next input).
+      this.bus.clearBreak();
+    }
+  }
+
+  override async alarm(): Promise<void> {
+    if (!this.clockRunning) {
+      return;
+    }
+    const sockets = this.ctx.getWebSockets();
+    if (sockets.length === 0) {
+      // Clock only runs with a terminal connected: freeze mid-program. The
+      // persisted CPU state resumes exactly here on the next input.
+      this.clockRunning = false;
+      this.persistAll();
+      return;
+    }
+
+    const now = Date.now();
+    const elapsedMs = now - this.clockLastGrantMs;
+    this.clockLastGrantMs = now;
+    const budget = clockBudgetCycles(this.clockHz, elapsedMs);
+    const result = await runWithFlashBridge(
+      this.sessionId,
+      this.cpu,
+      this.bus,
+      this.flash,
+      budget
+    );
+    await this.afterPacedSlice(result.stopReason);
+    this.persistAll();
+    const vol = await this.flash.getVolume(this.sessionId);
+
+    const frame = JSON.stringify({
+      type: "output",
+      sessionId: this.sessionId,
+      memoryKb: this.bus.getMemoryKb(),
+      flashEnabled: vol.enabled,
+      clockHz: this.clockHz,
+      output: result.output,
+      stopReason: result.stopReason,
+      cycles: result.cycles,
+      pc: `0x${this.cpu.pc.toString(16).padStart(4, "0")}`,
+    } satisfies ExecResult & { type: string });
+    for (const ws of sockets) {
+      try {
+        ws.send(frame);
+      } catch {
+        // Socket went away mid-broadcast; the next tick re-checks.
+      }
+    }
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -257,21 +489,36 @@ export class BasicSessionDO extends DurableObject<Env> {
       );
     }
 
+    let requestedClockHz: number | undefined;
+    try {
+      requestedClockHz = parseClockHz(url.searchParams.get("clockHz"));
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : "Invalid clockHz" },
+        400
+      );
+    }
+
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
     this.ctx.acceptWebSocket(server, [sessionId]);
+    this.sessionId = sessionId;
 
     if (!this.initialized) {
       const boot = await this.resetSession(
         sessionId,
         requestedMemoryKb,
-        requestedFlash
+        requestedFlash,
+        requestedClockHz
       );
       if (boot.output) {
         server.send(JSON.stringify({ type: "output", ...boot }));
       }
     } else {
+      if (requestedClockHz !== undefined && requestedClockHz !== this.clockHz) {
+        await this.setClockHz(requestedClockHz);
+      }
       const vol = await this.flash.getVolume(sessionId);
       server.send(
         JSON.stringify({
@@ -279,6 +526,7 @@ export class BasicSessionDO extends DurableObject<Env> {
           sessionId,
           memoryKb: this.bus.getMemoryKb(),
           flashEnabled: vol.enabled,
+          clockHz: this.clockHz,
           pc: `0x${this.cpu.pc.toString(16).padStart(4, "0")}`,
         })
       );
@@ -304,6 +552,7 @@ export class BasicSessionDO extends DurableObject<Env> {
           type?: unknown;
           memoryKb?: unknown;
           flashEnabled?: unknown;
+          clockHz?: unknown;
         };
         if (parsed.type === "reset") {
           const memoryKb = parseMemoryKb(parsed.memoryKb);
@@ -311,7 +560,13 @@ export class BasicSessionDO extends DurableObject<Env> {
             typeof parsed.flashEnabled === "boolean"
               ? parsed.flashEnabled
               : undefined;
-          const res = await this.resetSession(sessionId, memoryKb, flashEnabled);
+          const clockHz = parseClockHz(parsed.clockHz);
+          const res = await this.resetSession(
+            sessionId,
+            memoryKb,
+            flashEnabled,
+            clockHz
+          );
           ws.send(JSON.stringify({ type: "output", ...res }));
           return;
         }
@@ -321,6 +576,18 @@ export class BasicSessionDO extends DurableObject<Env> {
           return;
         }
       }
+    }
+
+    if (this.clockHz > 0) {
+      // Clock-paced terminal: while a run is in progress, new input is only
+      // enqueued (typed-ahead); the alarm chain keeps the machine running.
+      if (this.clockRunning) {
+        this.enqueuePacedInput(sessionId, text);
+        return;
+      }
+      const res = await this.execPaced(sessionId, text);
+      ws.send(JSON.stringify({ type: "output", ...res }));
+      return;
     }
 
     const res = await this.execInput(sessionId, text);
@@ -584,13 +851,15 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     if (action === "reset" && request.method === "POST") {
       let memoryKb: number = DEFAULT_MEMORY_KB;
       let flashEnabled: boolean | undefined;
+      let clockHz: number | undefined;
       const rawBody = await request.text();
       if (rawBody.trim().length > 0) {
-        let parsed: { memoryKb?: unknown; flashEnabled?: unknown };
+        let parsed: { memoryKb?: unknown; flashEnabled?: unknown; clockHz?: unknown };
         try {
           parsed = JSON.parse(rawBody) as {
             memoryKb?: unknown;
             flashEnabled?: unknown;
+            clockHz?: unknown;
           };
         } catch {
           return jsonResponse({ error: "Invalid JSON body" }, 400);
@@ -600,6 +869,14 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         } catch (err) {
           return jsonResponse(
             { error: err instanceof Error ? err.message : "Invalid memoryKb" },
+            400
+          );
+        }
+        try {
+          clockHz = parseClockHz(parsed.clockHz);
+        } catch (err) {
+          return jsonResponse(
+            { error: err instanceof Error ? err.message : "Invalid clockHz" },
             400
           );
         }
@@ -613,7 +890,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         }
       }
 
-      const result = await stub.resetSession(sessionId, memoryKb, flashEnabled);
+      const result = await stub.resetSession(sessionId, memoryKb, flashEnabled, clockHz);
       return jsonResponse(result);
     }
 
