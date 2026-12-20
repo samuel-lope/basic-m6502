@@ -73,6 +73,30 @@ describe("CPU6502 & Bus", () => {
     expect(cpu.pc).toBe(0x1234);
   });
 
+  it("fetches the JSR target high byte only after pushing the return address", () => {
+    // Tom Harte ProcessorTests case "20 55 13": with SP = $7D the return
+    // address pushes land on $017D/$017C, overwriting the JSR operand itself.
+    // The real chip fetches the target high byte after the pushes, so it
+    // jumps to $0155 (high byte $01 as pushed), not to the operand's $1355.
+    const rom = new Uint8Array(ROM_SIZE).fill(0xea);
+    rom[0x27fc] = 0x7b; // RESET vector -> $017B
+    rom[0x27fd] = 0x01;
+    const bus = new Bus(rom);
+    bus.write(0x017b, 0x20); // JSR
+    bus.write(0x017c, 0x55); // target low byte
+    bus.write(0x017d, 0x13); // target high byte
+
+    const cpu = new CPU6502(bus);
+    cpu.reset();
+    cpu.sp = 0x7d;
+    cpu.step();
+
+    expect(cpu.pc).toBe(0x0155);
+    expect(cpu.sp).toBe(0x7b);
+    expect(bus.read(0x017d)).toBe(0x01); // pushed PCH overwrote the operand
+    expect(bus.read(0x017c)).toBe(0x7d); // pushed PCL overwrote the low byte
+  });
+
   it("handles stack operations (PHA/PLA/JSR/RTS)", () => {
     // $D800: JSR $D806; STA $20; NOP
     // $D806: LDA #$77; PHA; LDA #$00; PLA; RTS
