@@ -249,6 +249,9 @@ export const TERMINAL_HTML = `<!doctype html>
     #sheetBackdrop {
       display: none;
     }
+    #rail {
+      display: none;
+    }
     footer {
       display: flex;
       align-items: center;
@@ -272,6 +275,48 @@ export const TERMINAL_HTML = `<!doctype html>
       padding: 4px 0;
       outline: none;
       min-width: 0;
+    }
+
+    @media (min-width: 821px) {
+      .app {
+        grid-template-columns: minmax(0, 1fr) 5%;
+      }
+      header, .workspace, #quickKeys, footer {
+        grid-column: 1;
+      }
+      /* The header keeps only fields, selects and checkboxes on desktop;
+         every header button moves to the icon rail. */
+      .controls-group button {
+        display: none;
+      }
+      #rail {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 10px 0;
+        background: var(--panel);
+        border-left: 1px solid var(--border);
+        grid-column: 2;
+        grid-row: 1 / -1;
+      }
+      #rail button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 40px;
+        padding: 0;
+        flex-shrink: 0;
+      }
+      .app:has(.workspace.with-flash) #railFiles {
+        background: #132217;
+        border-color: var(--fg-dim);
+        color: var(--accent);
+      }
+      .workspace.with-flash {
+        grid-template-columns: minmax(0, 1fr) 40vw;
+      }
     }
 
     @media (max-width: 820px) {
@@ -523,6 +568,16 @@ export const TERMINAL_HTML = `<!doctype html>
       <input id="cmd" type="text" autocomplete="off" autocorrect="off" autocapitalize="characters" enterkeyhint="send" spellcheck="false" placeholder="PRINT 2+2" autofocus />
       <button id="btnSend" type="button">Send</button>
     </footer>
+
+    <nav id="rail" aria-label="Actions">
+      <button id="railConnect" type="button" title="Connect" aria-label="Connect"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7z"/><path d="M12 16v5"/></svg></button>
+      <button id="railCopyLink" type="button" title="Copy Link" aria-label="Copy Link"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11 5.9"/><path d="M14 10a5 5 0 0 0-7.1 0L4.5 12.4a5 5 0 0 0 7.1 7.1L13 18.1"/></svg></button>
+      <button id="railNewSession" type="button" title="New Session" aria-label="New Session"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 13v6M9 16h6"/></svg></button>
+      <button id="railReset" type="button" title="Reset" aria-label="Reset"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>
+      <button id="railBreak" type="button" title="Break (Ctrl+C)" aria-label="Break (Ctrl+C)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M9 9l6 6M15 9l-6 6"/></svg></button>
+      <button id="railDemo" type="button" title="Demo" aria-label="Demo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></svg></button>
+      <button id="railFiles" type="button" title="Files" aria-label="Files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+    </nav>
   </div>
 
   <script>
@@ -848,6 +903,25 @@ export const TERMINAL_HTML = `<!doctype html>
     });
 
     document.getElementById("btnFlashPanel").addEventListener("click", toggleFlashSheet);
+
+    // Desktop icon rail: rail buttons forward to the original header
+    // buttons, which stay in the DOM (hidden on desktop only) so every
+    // existing handler — and the mobile settings sheet — works unchanged.
+    for (const [railId, targetId] of [
+      ["railConnect", "btnConnect"],
+      ["railCopyLink", "btnCopyLink"],
+      ["railNewSession", "btnNewSession"],
+      ["railReset", "btnReset"],
+      ["railBreak", "btnBreak"],
+      ["railDemo", "btnDemo"],
+      ["railFiles", "btnFlashPanel"],
+    ]) {
+      const railBtn = document.getElementById(railId);
+      const targetBtn = document.getElementById(targetId);
+      if (railBtn && targetBtn) {
+        railBtn.addEventListener("click", () => targetBtn.click());
+      }
+    }
 
     async function enableFlashNow() {
       const sid = encodeURIComponent(currentSession());
