@@ -546,15 +546,36 @@ export class BasicSessionDO extends DurableObject<Env> {
 
     const sessionId = this.ctx.getTags(ws)[0] ?? "ws";
 
+    // Protocolo uniterm: a entrada chega como {type:"input", data} e as
+    // acoes como {type:"control", name:"reset", ...}. O texto cru (cliente
+    // legado) e o {type:"reset"} antigo continuam aceitos.
+    let inputText = text;
     if (text.startsWith("{")) {
       try {
         const parsed = JSON.parse(text) as {
           type?: unknown;
+          name?: unknown;
+          data?: unknown;
           memoryKb?: unknown;
           flashEnabled?: unknown;
           clockHz?: unknown;
         };
-        if (parsed.type === "reset") {
+        if (parsed.type === "ping") {
+          ws.send(
+            JSON.stringify({
+              type: "pong",
+              sessionId,
+              memoryKb: this.bus.getMemoryKb(),
+              clockHz: this.clockHz,
+              pc: `0x${this.cpu.pc.toString(16).padStart(4, "0")}`,
+            })
+          );
+          return;
+        }
+        if (
+          parsed.type === "reset" ||
+          (parsed.type === "control" && parsed.name === "reset")
+        ) {
           const memoryKb = parseMemoryKb(parsed.memoryKb);
           const flashEnabled =
             typeof parsed.flashEnabled === "boolean"
@@ -570,6 +591,9 @@ export class BasicSessionDO extends DurableObject<Env> {
           ws.send(JSON.stringify({ type: "output", ...res }));
           return;
         }
+        if (parsed.type === "input" && typeof parsed.data === "string") {
+          inputText = parsed.data;
+        }
       } catch (err) {
         if (err instanceof RangeError) {
           ws.send(JSON.stringify({ type: "error", error: err.message }));
@@ -582,15 +606,15 @@ export class BasicSessionDO extends DurableObject<Env> {
       // Clock-paced terminal: while a run is in progress, new input is only
       // enqueued (typed-ahead); the alarm chain keeps the machine running.
       if (this.clockRunning) {
-        this.enqueuePacedInput(sessionId, text);
+        this.enqueuePacedInput(sessionId, inputText);
         return;
       }
-      const res = await this.execPaced(sessionId, text);
+      const res = await this.execPaced(sessionId, inputText);
       ws.send(JSON.stringify({ type: "output", ...res }));
       return;
     }
 
-    const res = await this.execInput(sessionId, text);
+    const res = await this.execInput(sessionId, inputText);
     ws.send(JSON.stringify({ type: "output", ...res }));
   }
 }
