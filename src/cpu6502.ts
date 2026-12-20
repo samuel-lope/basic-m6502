@@ -208,6 +208,23 @@ export class CPU6502 {
     return (hi << 8) | lo;
   }
 
+  /**
+   * JSR with the authentic hardware fetch order. On the real NMOS 6502 the
+   * target's high byte is fetched only AFTER the return address has been
+   * pushed (cycles: ADL fetch, dummy stack read, push PCH, push PCL, ADH
+   * fetch). If the stack overlaps the JSR instruction itself, the pushes
+   * overwrite the operand and the CPU jumps to the corrupted target —
+   * resolving the full 16-bit address up front would hide that behaviour
+   * (Tom Harte ProcessorTests case "20 55 13").
+   */
+  public execJsr(): number {
+    const lo = this.fetchByte();
+    this.push16(this.pc); // return address = address of the high-byte operand
+    const hi = this.read(this.pc);
+    this.pc = ((hi << 8) | lo) & 0xffff;
+    return 0;
+  }
+
   // ---- Flag Helpers ----
 
   public getFlag(flag: number): boolean {
@@ -576,7 +593,7 @@ op(0x7e, "ROR", "ABSX", 7, (c, a) => { c.write(a, rorVal(c, c.read(a))); return 
 // Jumps & Subroutines
 op(0x4c, "JMP", "ABS", 3, (c, a) => { c.pc = a; return 0; });
 op(0x6c, "JMP", "IND", 5, (c, a) => { c.pc = a; return 0; });
-op(0x20, "JSR", "ABS", 6, (c, a) => { c.push16((c.pc - 1) & 0xffff); c.pc = a; return 0; });
+op(0x20, "JSR", "IMP", 6, (c) => c.execJsr());
 op(0x60, "RTS", "IMP", 6, (c) => { c.pc = (c.pop16() + 1) & 0xffff; return 0; });
 op(0x40, "RTI", "IMP", 6, (c) => { c.p = (c.pop() & ~FLAG_B) | FLAG_U; c.pc = c.pop16(); return 0; });
 
