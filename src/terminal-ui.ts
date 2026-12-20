@@ -450,6 +450,14 @@ export const TERMINAL_HTML = `<!doctype html>
             <option value="54">54 KB (Máx.)</option>
           </select>
         </label>
+        <label>Clock
+          <select id="clockHz">
+            <option value="1000000" selected>1 MHz (Real)</option>
+            <option value="500000">0,5 MHz</option>
+            <option value="2000000">2 MHz</option>
+            <option value="0">Ilimitado (Turbo)</option>
+          </select>
+        </label>
         <label><input id="flashToggle" type="checkbox" /> Flash (256 KB)</label>
         <button id="btnConnect" type="button">Connect</button>
         <button id="btnCopyLink" type="button">Copy Link</button>
@@ -526,6 +534,7 @@ export const TERMINAL_HTML = `<!doctype html>
     const cmdInput = document.getElementById("cmd");
     const sessionInput = document.getElementById("sessionId");
     const memorySelect = document.getElementById("memoryKb");
+    const clockSelect = document.getElementById("clockHz");
     const flashToggle = document.getElementById("flashToggle");
     const upperToggle = document.getElementById("upperToggle");
     const dot = document.getElementById("dot");
@@ -596,10 +605,13 @@ export const TERMINAL_HTML = `<!doctype html>
     function updateMeta(msg) {
       if (msg.memoryKb) memorySelect.value = String(msg.memoryKb);
       if (typeof msg.flashEnabled === "boolean") flashToggle.checked = msg.flashEnabled;
+      if (msg.clockHz !== undefined && msg.clockHz !== null) clockSelect.value = String(msg.clockHz);
       const ramLabel = msg.memoryKb || memorySelect.value;
       const flashLabel = flashToggle.checked ? " · Flash 256K" : "";
+      const hz = msg.clockHz !== undefined && msg.clockHz !== null ? msg.clockHz : Number(clockSelect.value);
+      const clockLabel = hz === 0 ? " · Turbo" : " · " + String(hz / 1000000).replace(".", ",") + " MHz";
       if (msg.pc) {
-        cpuMeta.textContent = "· " + ramLabel + " KB" + flashLabel + " · PC " + msg.pc + (msg.cycles !== undefined ? " · " + msg.cycles + " cyc" : "");
+        cpuMeta.textContent = "· " + ramLabel + " KB" + flashLabel + clockLabel + " · PC " + msg.pc + (msg.cycles !== undefined ? " · " + msg.cycles + " cyc" : "");
       }
     }
 
@@ -673,7 +685,7 @@ export const TERMINAL_HTML = `<!doctype html>
       const mem = encodeURIComponent(memorySelect.value);
       const fl = flashToggle.checked ? "1" : "0";
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const url = proto + "//" + location.host + "/session/" + sid + "/ws?memoryKb=" + mem + "&flash=" + fl;
+      const url = proto + "//" + location.host + "/session/" + sid + "/ws?memoryKb=" + mem + "&flash=" + fl + "&clockHz=" + encodeURIComponent(clockSelect.value);
       setStatus("", "connecting");
       ws = new WebSocket(url);
 
@@ -816,7 +828,8 @@ export const TERMINAL_HTML = `<!doctype html>
       sendRaw(JSON.stringify({
         type: "reset",
         memoryKb: Number(memorySelect.value),
-        flashEnabled: flashToggle.checked
+        flashEnabled: flashToggle.checked,
+        clockHz: Number(clockSelect.value)
       }));
       closeSheets();
       cmdInput.focus();
