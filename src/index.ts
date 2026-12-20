@@ -685,7 +685,10 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     if (request.method === "GET" && path === "/docs") {
       return new Response(SWAGGER_UI_HTML, {
         status: 200,
-        headers: { "content-type": "text/html; charset=utf-8" },
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+        },
       });
     }
 
