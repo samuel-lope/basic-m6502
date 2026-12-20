@@ -2,8 +2,8 @@
 
 Emulador completo do microprocessador **MOS 6502** em TypeScript estrito rodando **Microsoft BASIC 1.0 Rev 3.2 (6502)** compilado a partir do assembly original (`mist64/msbasic`, perfil serial `osi`) dentro de um **Cloudflare Worker** com **Durable Objects (SQLite)**, **WebSocket Hibernation** e terminal web interativo.
 
-- **Demo em produção:** https://basic-m6502-worker.slope.workers.dev
-- **Swagger UI:** https://basic-m6502-worker.slope.workers.dev/docs
+- **Demo em produção:** https://msbasic.samuellopes.com.br
+- **Swagger UI:** https://msbasic.samuellopes.com.br/docs
 - **OpenAPI 3.0.3 (YAML/JSON):** [docs/openapi.yaml](docs/openapi.yaml) | `/openapi.json`
 - **Referência completa dos comandos BASIC:** [docs/BASIC_COMMANDS.md](docs/BASIC_COMMANDS.md)
 
@@ -100,15 +100,15 @@ npm run build:rom
 
 ```bash
 # 1. Inicializar / resetar sessão
-curl -X POST https://basic-m6502-worker.slope.workers.dev/session/demo/reset
+curl -X POST https://msbasic.samuellopes.com.br/session/demo/reset
 
 # 2. Executar comando imediato
-curl -X POST https://basic-m6502-worker.slope.workers.dev/session/demo/exec \
+curl -X POST https://msbasic.samuellopes.com.br/session/demo/exec \
   -H "Content-Type: application/json" \
   -d '{"input":"PRINT 2+2\r"}'
 
 # 3. Cadastrar e executar programa de 3 linhas
-curl -X POST https://basic-m6502-worker.slope.workers.dev/session/demo/exec \
+curl -X POST https://msbasic.samuellopes.com.br/session/demo/exec \
   -H "Content-Type: application/json" \
   -d '{"input":"10 FOR I=1 TO 3\r20 PRINT \"LINHA\";I\r30 NEXT I\rRUN\r"}'
 ```

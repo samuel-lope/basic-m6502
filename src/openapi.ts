@@ -11,8 +11,12 @@ export const OPENAPI_SPEC = {
   },
   servers: [
     {
+      url: "https://msbasic.samuellopes.com.br",
+      description: "Produção (Domínio customizado)",
+    },
+    {
       url: "https://basic-m6502-worker.slope.workers.dev",
-      description: "Produção (Cloudflare Workers)",
+      description: "Produção (workers.dev)",
     },
     {
       url: "http://localhost:8787",

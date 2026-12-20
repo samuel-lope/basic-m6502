@@ -13,8 +13,10 @@ info:
     - **Parada inteligente:** a CPU interrompe imediatamente quando tenta ler `IO_INCH` (`$D001`) com a fila de entrada vazia (`stopReason: "waiting_for_input"`), ou ao atingir o orçamento de `500.000` ciclos por requisição (`stopReason: "cycle_budget_exceeded"`).
     - **Caixa alta:** palavras-chave do BASIC devem ser enviadas em MAIÚSCULAS (`PRINT`, `FOR`, `RUN`).
 servers:
+  - url: https://msbasic.samuellopes.com.br
+    description: Produção (Domínio customizado)
   - url: https://basic-m6502-worker.slope.workers.dev
-    description: Produção (Cloudflare Workers)
+    description: Produção (workers.dev)
   - url: http://localhost:8787
     description: Desenvolvimento local (`npm run dev`)
 tags:
