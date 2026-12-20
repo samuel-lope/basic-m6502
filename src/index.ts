@@ -17,7 +17,7 @@ import {
 import { runWithFlashBridge } from "./flash-bridge";
 import { OPENAPI_SPEC, SWAGGER_UI_HTML } from "./openapi";
 import { ROM_DATA } from "./rom";
-import { TERMINAL_HTML } from "./terminal-ui";
+import { APP_ICON_SVG, MANIFEST_JSON, TERMINAL_HTML } from "./terminal-ui";
 
 export interface Env {
   BASIC_SESSION: DurableObjectNamespace<BasicSessionDO>;
@@ -44,6 +44,8 @@ const RESERVED_ROOT_PATHS = new Set([
   "api",
   "docs",
   "openapi.json",
+  "manifest.webmanifest",
+  "icon.svg",
   "session",
   "favicon.ico",
 ]);
@@ -392,6 +394,23 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
+        },
+      });
+    }
+
+    if (request.method === "GET" && path === "/manifest.webmanifest") {
+      return new Response(MANIFEST_JSON, {
+        status: 200,
+        headers: { "content-type": "application/manifest+json; charset=utf-8" },
+      });
+    }
+
+    if (request.method === "GET" && path === "/icon.svg") {
+      return new Response(APP_ICON_SVG, {
+        status: 200,
+        headers: {
+          "content-type": "image/svg+xml; charset=utf-8",
+          "cache-control": "public, max-age=86400",
         },
       });
     }

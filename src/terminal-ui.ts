@@ -1,9 +1,46 @@
+export const APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="24" fill="#070b08"/>
+  <rect x="6" y="6" width="116" height="116" rx="18" fill="none" stroke="#1e3524" stroke-width="4"/>
+  <text x="64" y="56" text-anchor="middle" fill="#a6ffba" font-family="ui-monospace, monospace" font-size="30" font-weight="700">6502</text>
+  <text x="64" y="92" text-anchor="middle" fill="#58ff7a" font-family="ui-monospace, monospace" font-size="22" font-weight="700">&gt; BASIC_</text>
+</svg>`;
+
+export const MANIFEST_JSON = JSON.stringify(
+  {
+    name: "MOS 6502 · MS-BASIC 1.1",
+    short_name: "BASIC 6502",
+    description: "Microsoft BASIC 6502 emulator running on Cloudflare Workers",
+    start_url: "/",
+    display: "standalone",
+    orientation: "any",
+    background_color: "#070b08",
+    theme_color: "#070b08",
+    icons: [
+      {
+        src: "/icon.svg",
+        sizes: "any",
+        type: "image/svg+xml",
+        purpose: "any maskable",
+      },
+    ],
+  },
+  null,
+  2
+);
+
 export const TERMINAL_HTML = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#070b08" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
   <title>MOS 6502 · MS-BASIC 1.1</title>
   <style>
     :root {
@@ -15,21 +52,24 @@ export const TERMINAL_HTML = `<!doctype html>
       --accent: #a6ffba;
       --warn: #ffcc4d;
       --err: #ff5f56;
+      --app-height: 100dvh;
       --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
     }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
-      height: 100dvh;
+      height: var(--app-height);
       background: var(--bg);
       color: var(--fg);
       font-family: var(--mono);
       overflow: hidden;
+      overscroll-behavior: none;
+      -webkit-text-size-adjust: 100%;
     }
     .app {
       display: grid;
-      grid-template-rows: auto 1fr auto;
-      height: 100dvh;
+      grid-template-rows: auto 1fr auto auto;
+      height: var(--app-height);
       position: relative;
     }
     .app::after {
@@ -60,6 +100,15 @@ export const TERMINAL_HTML = `<!doctype html>
       letter-spacing: 0.04em;
       margin-right: 6px;
     }
+    .controls-group {
+      display: contents;
+    }
+    .sheet-title-row {
+      display: none;
+    }
+    .mobile-only {
+      display: none;
+    }
     label {
       display: inline-flex;
       align-items: center;
@@ -74,6 +123,7 @@ export const TERMINAL_HTML = `<!doctype html>
       border: 1px solid var(--border);
       border-radius: 4px;
       padding: 4px 8px;
+      touch-action: manipulation;
     }
     input[type="text"]:focus, textarea:focus {
       outline: 1px solid var(--fg);
@@ -100,6 +150,7 @@ export const TERMINAL_HTML = `<!doctype html>
       height: 8px;
       border-radius: 50%;
       background: var(--warn);
+      flex-shrink: 0;
     }
     .dot.ok { background: var(--fg); box-shadow: 0 0 6px var(--fg); }
     .dot.err { background: var(--err); }
@@ -113,6 +164,7 @@ export const TERMINAL_HTML = `<!doctype html>
     }
     main {
       overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
       padding: 14px 16px;
       min-height: 0;
     }
@@ -141,6 +193,7 @@ export const TERMINAL_HTML = `<!doctype html>
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       font-weight: 700;
       color: var(--accent);
     }
@@ -190,6 +243,12 @@ export const TERMINAL_HTML = `<!doctype html>
       min-height: 140px;
       resize: vertical;
     }
+    #quickKeys {
+      display: none;
+    }
+    #sheetBackdrop {
+      display: none;
+    }
     footer {
       display: flex;
       align-items: center;
@@ -212,15 +271,152 @@ export const TERMINAL_HTML = `<!doctype html>
       font-size: 14px;
       padding: 4px 0;
       outline: none;
+      min-width: 0;
     }
+
     @media (max-width: 820px) {
+      header {
+        flex-wrap: nowrap;
+        padding: max(8px, env(safe-area-inset-top)) 10px 8px;
+        gap: 6px;
+      }
+      .brand {
+        font-size: 13px;
+        margin-right: 0;
+        white-space: nowrap;
+      }
+      .mobile-only {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      #cpuMeta, #statusText {
+        display: none;
+      }
+      header button {
+        min-height: 36px;
+        padding: 4px 10px;
+        font-size: 12px;
+      }
+      #sheetBackdrop.open {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.65);
+        z-index: 30;
+      }
+      .controls-group {
+        display: none;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 40;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        max-height: 82%;
+        overflow-y: auto;
+        background: var(--panel);
+        border-top: 1px solid var(--border);
+        border-radius: 14px 14px 0 0;
+        padding: 14px 16px max(16px, env(safe-area-inset-bottom));
+        box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.6);
+      }
+      .controls-group.open {
+        display: flex;
+      }
+      .controls-group .sheet-title-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-weight: 700;
+        color: var(--accent);
+        padding-bottom: 4px;
+        border-bottom: 1px solid var(--border);
+      }
+      .controls-group label {
+        justify-content: space-between;
+        font-size: 14px;
+        min-height: 44px;
+      }
+      .controls-group input[type="text"],
+      .controls-group select,
+      .controls-group button {
+        font-size: 16px;
+        min-height: 44px;
+        padding: 8px 12px;
+      }
+      .controls-group input[type="checkbox"] {
+        width: 20px;
+        height: 20px;
+      }
       .workspace.with-flash {
         grid-template-columns: 1fr;
-        grid-template-rows: 1fr 260px;
       }
       aside#flashDrawer {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 82%;
+        z-index: 40;
         border-left: none;
         border-top: 1px solid var(--border);
+        border-radius: 14px 14px 0 0;
+        padding: 14px 16px max(16px, env(safe-area-inset-bottom));
+        box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.6);
+      }
+      aside#flashDrawer button,
+      aside#flashDrawer input[type="text"],
+      aside#flashDrawer textarea {
+        font-size: 16px;
+        min-height: 42px;
+      }
+      .flash-item-btns button {
+        min-height: 36px;
+        font-size: 12px;
+        padding: 4px 10px;
+      }
+      main {
+        padding: 10px 12px;
+      }
+      #screen {
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      #quickKeys {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        background: #09100b;
+        border-top: 1px solid var(--border);
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+      }
+      #quickKeys::-webkit-scrollbar { display: none; }
+      #quickKeys button {
+        flex: 0 0 auto;
+        min-width: 44px;
+        min-height: 38px;
+        padding: 6px 10px;
+        font-size: 13px;
+        font-weight: 600;
+        border-radius: 6px;
+      }
+      footer {
+        padding: 8px 10px max(8px, env(safe-area-inset-bottom));
+      }
+      #cmd {
+        font-size: 16px;
+        min-height: 36px;
+      }
+      #btnSend {
+        min-height: 40px;
+        padding: 6px 14px;
+        font-size: 14px;
       }
     }
   </style>
@@ -228,33 +424,46 @@ export const TERMINAL_HTML = `<!doctype html>
 <body>
   <div class="app">
     <header>
-      <span class="brand">MOS 6502 · MS-BASIC 1.1</span>
-      <label>Session
-        <input id="sessionId" type="text" value="" size="16" />
-      </label>
-      <label>RAM
-        <select id="memoryKb">
-          <option value="32" selected>32 KB (Padrão)</option>
-          <option value="48">48 KB</option>
-          <option value="54">54 KB (Máx.)</option>
-        </select>
-      </label>
-      <label><input id="flashToggle" type="checkbox" /> Flash (256 KB)</label>
-      <button id="btnConnect" type="button">Connect</button>
-      <button id="btnCopyLink" type="button">Copy Link</button>
-      <button id="btnNewSession" type="button">New Session</button>
-      <button id="btnReset" type="button">Reset</button>
-      <button id="btnBreak" type="button">Break (Ctrl+C)</button>
-      <button id="btnDemo" type="button">Demo</button>
-      <button id="btnFlashPanel" type="button">Files</button>
-      <label><input id="upperToggle" type="checkbox" checked /> UPPERCASE</label>
-      <span class="spacer"></span>
+      <span class="brand">MOS 6502 · BASIC</span>
       <span class="status">
         <span id="dot" class="dot"></span>
         <span id="statusText">connecting</span>
         <span id="cpuMeta"></span>
       </span>
+      <span class="spacer mobile-only"></span>
+      <button id="btnMobileCopy" class="mobile-only" type="button">Copy</button>
+      <button id="btnMobileFiles" class="mobile-only" type="button">Files</button>
+      <button id="btnMobileSettings" class="mobile-only" type="button" aria-label="Settings">⚙</button>
+
+      <div id="controlsGroup" class="controls-group">
+        <div class="sheet-title-row">
+          <span>SESSION SETTINGS</span>
+          <button id="btnCloseSettings" type="button">✕</button>
+        </div>
+        <label>Session
+          <input id="sessionId" type="text" value="" size="16" />
+        </label>
+        <label>RAM
+          <select id="memoryKb">
+            <option value="32" selected>32 KB (Padrão)</option>
+            <option value="48">48 KB</option>
+            <option value="54">54 KB (Máx.)</option>
+          </select>
+        </label>
+        <label><input id="flashToggle" type="checkbox" /> Flash (256 KB)</label>
+        <button id="btnConnect" type="button">Connect</button>
+        <button id="btnCopyLink" type="button">Copy Link</button>
+        <button id="btnNewSession" type="button">New Session</button>
+        <button id="btnReset" type="button">Reset</button>
+        <button id="btnBreak" type="button">Break (Ctrl+C)</button>
+        <button id="btnDemo" type="button">Demo</button>
+        <button id="btnFlashPanel" type="button">Files</button>
+        <label><input id="upperToggle" type="checkbox" checked /> UPPERCASE</label>
+      </div>
+      <span class="spacer"></span>
     </header>
+
+    <div id="sheetBackdrop"></div>
 
     <div id="workspace" class="workspace">
       <main id="viewport">
@@ -265,6 +474,7 @@ export const TERMINAL_HTML = `<!doctype html>
         <div class="flash-header">
           <span>FLASH MEMORY (D1)</span>
           <span id="flashUsage">disabled</span>
+          <button id="btnCloseFlash" class="mobile-only" type="button">✕</button>
         </div>
         <div class="flash-actions">
           <button id="btnFlashEnable" type="button">Enable 256 KB</button>
@@ -285,9 +495,24 @@ export const TERMINAL_HTML = `<!doctype html>
       </aside>
     </div>
 
+    <div id="quickKeys" aria-label="Quick BASIC keys">
+      <button type="button" data-exec="RUN">RUN</button>
+      <button type="button" data-exec="LIST">LIST</button>
+      <button type="button" data-exec="FILES">FILES</button>
+      <button type="button" data-ctrl="c">Ctrl+C</button>
+      <button type="button" data-hist="-1">↑</button>
+      <button type="button" data-hist="1">↓</button>
+      <button type="button" data-ins='"'>"</button>
+      <button type="button" data-ins=":">:</button>
+      <button type="button" data-ins=";">;</button>
+      <button type="button" data-ins="=">=</button>
+      <button type="button" data-ins="(">(</button>
+      <button type="button" data-ins=")">)</button>
+    </div>
+
     <footer>
       <span class="prompt-glyph">&gt;</span>
-      <input id="cmd" type="text" autocomplete="off" spellcheck="false" placeholder="PRINT 2+2 (Enter to send)" autofocus />
+      <input id="cmd" type="text" autocomplete="off" autocorrect="off" autocapitalize="characters" enterkeyhint="send" spellcheck="false" placeholder="PRINT 2+2" autofocus />
       <button id="btnSend" type="button">Send</button>
     </footer>
   </div>
@@ -296,6 +521,8 @@ export const TERMINAL_HTML = `<!doctype html>
     const screen = document.getElementById("screen");
     const viewport = document.getElementById("viewport");
     const workspace = document.getElementById("workspace");
+    const controlsGroup = document.getElementById("controlsGroup");
+    const sheetBackdrop = document.getElementById("sheetBackdrop");
     const cmdInput = document.getElementById("cmd");
     const sessionInput = document.getElementById("sessionId");
     const memorySelect = document.getElementById("memoryKb");
@@ -315,6 +542,39 @@ export const TERMINAL_HTML = `<!doctype html>
     const history = [];
     let histIdx = -1;
 
+    function syncViewportHeight() {
+      const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      document.documentElement.style.setProperty("--app-height", h + "px");
+      viewport.scrollTop = viewport.scrollHeight;
+    }
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", syncViewportHeight);
+      window.visualViewport.addEventListener("scroll", syncViewportHeight);
+    } else {
+      window.addEventListener("resize", syncViewportHeight);
+    }
+    syncViewportHeight();
+
+    function closeSheets() {
+      controlsGroup.classList.remove("open");
+      workspace.classList.remove("with-flash");
+      sheetBackdrop.classList.remove("open");
+    }
+
+    function openSettingsSheet() {
+      workspace.classList.remove("with-flash");
+      controlsGroup.classList.add("open");
+      sheetBackdrop.classList.add("open");
+    }
+
+    function toggleFlashSheet() {
+      controlsGroup.classList.remove("open");
+      const opening = !workspace.classList.contains("with-flash");
+      workspace.classList.toggle("with-flash", opening);
+      sheetBackdrop.classList.toggle("open", opening);
+      if (opening) refreshFlash();
+    }
+
     function setStatus(state, label) {
       dot.className = "dot" + (state ? " " + state : "");
       statusText.textContent = label;
@@ -322,7 +582,7 @@ export const TERMINAL_HTML = `<!doctype html>
 
     function appendOutput(text) {
       if (!text) return;
-      screen.textContent += text.replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n");
+      screen.textContent += text.split("\\r\\n").join("\\n").split("\\r").join("\\n");
       viewport.scrollTop = viewport.scrollHeight;
     }
 
@@ -369,7 +629,10 @@ export const TERMINAL_HTML = `<!doctype html>
 
           const bLoad = document.createElement("button");
           bLoad.textContent = "Load";
-          bLoad.onclick = () => sendRaw('LOAD "' + f.filename + '"\\r');
+          bLoad.onclick = () => {
+            sendRaw('LOAD "' + f.filename + '"\\r');
+            if (window.innerWidth <= 820) closeSheets();
+          };
 
           const bEdit = document.createElement("button");
           bEdit.textContent = "Edit";
@@ -416,7 +679,6 @@ export const TERMINAL_HTML = `<!doctype html>
 
       ws.addEventListener("open", () => {
         setStatus("ok", "connected");
-        cmdInput.focus();
         refreshFlash();
       });
 
@@ -463,6 +725,68 @@ export const TERMINAL_HTML = `<!doctype html>
       sendRaw(line + "\\r");
     }
 
+    function stepHistory(dir) {
+      if (dir < 0) {
+        if (history.length > 0 && histIdx > 0) {
+          histIdx--;
+          cmdInput.value = history[histIdx];
+        }
+      } else {
+        if (histIdx < history.length - 1) {
+          histIdx++;
+          cmdInput.value = history[histIdx];
+        } else {
+          histIdx = history.length;
+          cmdInput.value = "";
+        }
+      }
+    }
+
+    function insertAtCursor(str) {
+      const start = cmdInput.selectionStart ?? cmdInput.value.length;
+      const end = cmdInput.selectionEnd ?? cmdInput.value.length;
+      cmdInput.value = cmdInput.value.slice(0, start) + str + cmdInput.value.slice(end);
+      const pos = start + str.length;
+      cmdInput.setSelectionRange(pos, pos);
+      cmdInput.focus();
+    }
+
+    upperToggle.addEventListener("change", () => {
+      cmdInput.setAttribute("autocapitalize", upperToggle.checked ? "characters" : "none");
+    });
+
+    document.getElementById("btnMobileSettings").addEventListener("click", openSettingsSheet);
+    document.getElementById("btnCloseSettings").addEventListener("click", closeSheets);
+    document.getElementById("btnMobileFiles").addEventListener("click", toggleFlashSheet);
+    document.getElementById("btnCloseFlash").addEventListener("click", closeSheets);
+    sheetBackdrop.addEventListener("click", closeSheets);
+
+    const btnMobileCopy = document.getElementById("btnMobileCopy");
+    btnMobileCopy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(location.href);
+        btnMobileCopy.textContent = "Copied!";
+        setTimeout(() => { btnMobileCopy.textContent = "Copy"; }, 1500);
+      } catch {}
+    });
+
+    document.getElementById("quickKeys").addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      if (btn.dataset.exec) {
+        sendRaw(btn.dataset.exec + "\\r");
+        cmdInput.focus();
+      } else if (btn.dataset.ctrl === "c") {
+        sendRaw("\\x03");
+        cmdInput.focus();
+      } else if (btn.dataset.hist) {
+        stepHistory(Number(btn.dataset.hist));
+        cmdInput.focus();
+      } else if (btn.dataset.ins !== undefined) {
+        insertAtCursor(btn.dataset.ins);
+      }
+    });
+
     document.getElementById("btnConnect").addEventListener("click", () => {
       const nextSid = currentSession();
       if (nextSid && location.pathname !== "/" + nextSid) {
@@ -470,6 +794,7 @@ export const TERMINAL_HTML = `<!doctype html>
         return;
       }
       screen.textContent = "";
+      closeSheets();
       connect();
     });
 
@@ -493,23 +818,23 @@ export const TERMINAL_HTML = `<!doctype html>
         memoryKb: Number(memorySelect.value),
         flashEnabled: flashToggle.checked
       }));
+      closeSheets();
       cmdInput.focus();
     });
 
     document.getElementById("btnBreak").addEventListener("click", () => {
       sendRaw("\\x03");
+      closeSheets();
       cmdInput.focus();
     });
 
     document.getElementById("btnDemo").addEventListener("click", () => {
       sendRaw('10 FOR I=1 TO 5\\r20 PRINT "6502 STEP";I\\r30 NEXT I\\rRUN\\r');
+      closeSheets();
       cmdInput.focus();
     });
 
-    document.getElementById("btnFlashPanel").addEventListener("click", () => {
-      workspace.classList.toggle("with-flash");
-      if (workspace.classList.contains("with-flash")) refreshFlash();
-    });
+    document.getElementById("btnFlashPanel").addEventListener("click", toggleFlashSheet);
 
     async function enableFlashNow() {
       const sid = encodeURIComponent(currentSession());
@@ -564,19 +889,10 @@ export const TERMINAL_HTML = `<!doctype html>
         e.preventDefault();
         sendLine();
       } else if (e.key === "ArrowUp") {
-        if (history.length > 0 && histIdx > 0) {
-          histIdx--;
-          cmdInput.value = history[histIdx];
-        }
+        stepHistory(-1);
         e.preventDefault();
       } else if (e.key === "ArrowDown") {
-        if (histIdx < history.length - 1) {
-          histIdx++;
-          cmdInput.value = history[histIdx];
-        } else {
-          histIdx = history.length;
-          cmdInput.value = "";
-        }
+        stepHistory(1);
         e.preventDefault();
       } else if (e.ctrlKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
