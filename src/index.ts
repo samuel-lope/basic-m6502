@@ -826,14 +826,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       }
       if (sub === "files" && request.method === "GET") {
         const vol = await flash.getVolume(sessionId);
-        return jsonResponse({
-          sessionId,
-          enabled: vol.enabled,
-          capacityBytes: vol.capacityBytes,
-          usedBytes: vol.usedBytes,
-          freeBytes: vol.freeBytes,
-          files: vol.files,
-        });
+        return jsonResponse(vol);
       }
       return jsonResponse({ error: "Method not allowed" }, 405);
     }
