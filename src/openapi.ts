@@ -2,13 +2,14 @@ export const OPENAPI_SPEC = {
   openapi: "3.0.3",
   info: {
     title: "Microsoft BASIC 6502 on Cloudflare Workers API",
-    version: "1.0.0",
+    version: "1.1.0",
     description:
-      "API HTTP e WebSocket para interação em tempo real com o emulador MOS 6502 executando OSI 6502 BASIC Version 1.0 Rev 3.2 (mist64/msbasic) em Cloudflare Workers com Durable Objects (SQLite).\n\n" +
+      "API HTTP e WebSocket para interação em tempo real com o emulador **MOS 6502** executando **OSI 6502 BASIC Version 1.0 Rev 3.2** (`mist64/msbasic`) em Cloudflare Workers com Durable Objects (`BasicSessionDO` + SQLite) e Flash Memory persistente no Cloudflare D1.\n\n" +
+      "- **Sessões isoladas por slug:** `GET /` redireciona (`302`) para `/{slug}` com ID único de 16 caracteres.\n" +
+      "- **RAM expansível por sessão:** `memoryKb` configurável entre `8` e `54` KB (padrão `32` KB = `31999 BYTES FREE`; máximo `54` KB = `54527 BYTES FREE`).\n" +
+      "- **Flash Memory D1 (`256 KB`):** volume fixo de `262.144` bytes por sessão com **TTL renovável de 30 dias** a cada acesso e limpeza diária via Cron (`0 3 * * *`).\n" +
       "- **Quebra de linha:** envie `\\r` (CR, `0x0D`) como Enter (`\\n` é normalizado para `\\r`).\n" +
       "- **Parada inteligente:** a CPU pausa ao ler `IO_INCH` (`0xFF01`) com fila vazia (`waiting_for_input`) ou ao atingir `500.000` ciclos (`cycle_budget_exceeded`).\n" +
-      "- **Sessões por slug:** `GET /` gera um slug único (`/{slug}`) para isolar sessão e Flash Memory.\n" +
-      "- **TTL renovável de 30 dias:** arquivos `.BAS` no D1 expiram em 30 dias sem acesso (renovados a cada visita/uso).\n" +
       "- **Caixa alta:** palavras-chave BASIC devem estar em MAIÚSCULAS.",
   },
   servers: [
@@ -36,18 +37,37 @@ export const OPENAPI_SPEC = {
       get: {
         tags: ["Terminal"],
         summary: "Gerar slug único de sessão e redirecionar (302 -> /{slug})",
-        responses: { "302": { description: "Redireciona para /{slug}" } },
+        description:
+          "Gera um slug aleatório de 16 caracteres e redireciona (`302 Found`) para `/{slug}`. No Swagger UI, o `fetch()` do navegador segue o redirect automaticamente e retorna `200` com o HTML do terminal.",
+        responses: {
+          "302": {
+            description: "Redireciona para `/{slug}`",
+            headers: {
+              Location: {
+                description: "Caminho do novo slug gerado",
+                schema: { type: "string", example: "/k8m4p9x2v7q3n5r1" },
+              },
+            },
+          },
+          "200": {
+            description: "HTML do terminal após seguir o redirect 302 no browser",
+            content: { "text/html": { schema: { type: "string" } } },
+          },
+        },
       },
     },
     "/{slug}": {
       get: {
         tags: ["Terminal"],
         summary: "Terminal Web CRT Interativo da sessão (renova TTL de 30 dias)",
+        description:
+          "Retorna o terminal web CRT conectado via WebSocket a `/session/{slug}/ws` e renova por mais 30 dias o `expires_at` da Flash Memory da sessão (caso exista).",
         parameters: [
           {
             name: "slug",
             in: "path",
             required: true,
+            description: "Slug único da sessão (4 a 64 caracteres `[a-zA-Z0-9_-]`)",
             schema: { type: "string", example: "k8m4p9x2v7q3n5r1" },
           },
         ],
@@ -63,23 +83,34 @@ export const OPENAPI_SPEC = {
       get: {
         tags: ["Meta"],
         summary: "Metadados da API",
-        description: "Retorna o nome do serviço e a lista de endpoints disponíveis.",
+        description:
+          "Retorna o nome do serviço, limites de memória RAM/Flash, TTL em dias e a lista completa de endpoints.",
         responses: {
           "200": {
-            description: "Lista de endpoints",
+            description: "Metadados da API",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/ApiInfoResponse" },
                 example: {
                   name: "Microsoft BASIC 6502 on Cloudflare Workers",
+                  memoryOptionsKb: { min: 8, default: 32, max: 54 },
+                  flashCapacityBytes: 262144,
+                  flashTtlDays: 30,
                   endpoints: [
-                    "GET  /",
-                    "GET  /api",
-                    "GET  /docs",
-                    "GET  /openapi.json",
-                    "POST /session/:id/reset",
-                    "POST /session/:id/exec",
-                    "GET  /session/:id/ws",
+                    "GET    /              (302 -> /:slug)",
+                    "GET    /:slug",
+                    "GET    /api",
+                    "GET    /docs",
+                    "GET    /openapi.json",
+                    "POST   /session/:id/reset",
+                    "POST   /session/:id/exec",
+                    "GET    /session/:id/ws",
+                    "POST   /session/:id/flash/enable",
+                    "GET    /session/:id/flash",
+                    "GET    /session/:id/flash/files",
+                    "GET    /session/:id/flash/files/:filename",
+                    "PUT    /session/:id/flash/files/:filename",
+                    "DELETE /session/:id/flash/files/:filename",
                   ],
                 },
               },
@@ -105,7 +136,7 @@ export const OPENAPI_SPEC = {
       get: {
         tags: ["Meta"],
         summary: "Especificação OpenAPI 3.0.3 (JSON)",
-        description: "Retorna esta especificação OpenAPI 3.0.3 em JSON.",
+        description: "Retorna esta especificação OpenAPI 3.0.3 em JSON com o servidor atual em primeiro lugar.",
         responses: {
           "200": {
             description: "Documento OpenAPI 3.0.3",
@@ -119,7 +150,7 @@ export const OPENAPI_SPEC = {
         tags: ["Session"],
         summary: "Reiniciar máquina 6502 e inicializar o BASIC",
         description:
-          "Reinicia RAM (`8`–`54` KB, padrão `32` KB) e CPU, responde automaticamente `MEMORY SIZE?` e `TERMINAL WIDTH?`, persiste o estado no SQLite do Durable Object e retorna no prompt `OK`.",
+          "Reinicia RAM (`8`–`54` KB, padrão `32` KB) e CPU, opcionalmente habilita/desabilita a Flash Memory (`flashEnabled`), responde automaticamente `MEMORY SIZE?` e `TERMINAL WIDTH?`, persiste o estado no SQLite do Durable Object e retorna no prompt `OK`.",
         parameters: [{ $ref: "#/components/parameters/SessionId" }],
         requestBody: {
           required: false,
@@ -129,6 +160,10 @@ export const OPENAPI_SPEC = {
               examples: {
                 default_32kb: { summary: "Padrão 32 KB", value: { memoryKb: 32 } },
                 expanded_54kb: { summary: "Expansão máxima 54 KB", value: { memoryKb: 54 } },
+                expanded_54kb_with_flash: {
+                  summary: "54 KB + Flash 256 KB habilitada",
+                  value: { memoryKb: 54, flashEnabled: true },
+                },
               },
             },
           },
@@ -140,8 +175,9 @@ export const OPENAPI_SPEC = {
               "application/json": {
                 schema: { $ref: "#/components/schemas/ExecResponse" },
                 example: {
-                  sessionId: "demo",
+                  sessionId: "k8m4p9x2v7q3n5r1",
                   memoryKb: 54,
+                  flashEnabled: true,
                   output:
                     "\r\nMEMORY SIZE? \r\nTERMINAL WIDTH? \r\n\r\n 54527 BYTES FREE\r\n\r\nOSI 6502 BASIC VERSION 1.0 REV 3.2\r\nCOPYRIGHT 1977 BY MICROSOFT CO.\r\n\r\nOK\r\n",
                   stopReason: "waiting_for_input",
@@ -152,7 +188,7 @@ export const OPENAPI_SPEC = {
             },
           },
           "400": {
-            description: "memoryKb inválido (fora de 8..54)",
+            description: "memoryKb ou flashEnabled inválido, ou JSON malformado",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/ErrorResponse" },
@@ -177,7 +213,7 @@ export const OPENAPI_SPEC = {
         tags: ["Session"],
         summary: "Executar comandos ou programas BASIC",
         description:
-          "Enfileira `input` em `IO_INCH` (`0xFF01`) e executa até aguardar entrada (`waiting_for_input`) ou atingir `500.000` ciclos (`cycle_budget_exceeded`).",
+          "Enfileira `input` em `IO_INCH` (`0xFF01`) e executa até aguardar entrada (`waiting_for_input`) ou atingir `500.000` ciclos (`cycle_budget_exceeded`). Suporta comandos Flash nativos (`FILES`, `SAVE \"NOME.BAS\"`, `LOAD \"NOME.BAS\"`, `KILL \"NOME.BAS\"`).",
         parameters: [{ $ref: "#/components/parameters/SessionId" }],
         requestBody: {
           required: true,
@@ -193,9 +229,13 @@ export const OPENAPI_SPEC = {
                   summary: "Programa de 3 linhas + RUN",
                   value: { input: '10 FOR I=1 TO 3\r20 PRINT "LINHA";I\r30 NEXT I\rRUN\r' },
                 },
-                list_program: {
-                  summary: "Listar programa na memória",
-                  value: { input: "LIST\r" },
+                save_and_files: {
+                  summary: "Salvar na Flash e listar FILES",
+                  value: { input: 'SAVE "DEMO.BAS"\rFILES\r' },
+                },
+                load_and_run: {
+                  summary: "Carregar da Flash e executar",
+                  value: { input: 'LOAD "DEMO.BAS"\rRUN\r' },
                 },
                 infinite_loop_budget: {
                   summary: "Loop infinito (atinge limite de 500k ciclos)",
@@ -219,22 +259,26 @@ export const OPENAPI_SPEC = {
                   print_expression: {
                     summary: "Saída de PRINT 2+2",
                     value: {
-                      sessionId: "demo",
+                      sessionId: "k8m4p9x2v7q3n5r1",
+                      memoryKb: 32,
+                      flashEnabled: false,
                       output: "PRINT 2+2\r\n 4 \r\n\r\nOK\r\n",
                       stopReason: "waiting_for_input",
                       cycles: 20186,
-                      pc: "0xd014",
+                      pc: "0xff14",
                     },
                   },
                   three_line_program: {
                     summary: "Saída de programa de 3 linhas",
                     value: {
-                      sessionId: "demo",
+                      sessionId: "k8m4p9x2v7q3n5r1",
+                      memoryKb: 32,
+                      flashEnabled: false,
                       output:
                         '10 FOR I=1 TO 3\r\n20 PRINT "LINHA";I\r\n30 NEXT I\r\nRUN\r\nLINHA 1 \r\nLINHA 2 \r\nLINHA 3 \r\n\r\nOK\r\n',
                       stopReason: "waiting_for_input",
                       cycles: 85584,
-                      pc: "0xd014",
+                      pc: "0xff14",
                     },
                   },
                 },
@@ -267,7 +311,10 @@ export const OPENAPI_SPEC = {
         tags: ["Session"],
         summary: "WebSocket em tempo real (Hibernation API)",
         description:
-          "Upgrade WebSocket para a sessão `BasicSessionDO`. Envie texto bruto (ex.: `PRINT 2+2\\r`, `\\u0003`) ou `{\"type\":\"reset\",\"memoryKb\":54}`. Recebe frames JSON `{\"type\":\"ready\",...}` ou `{\"type\":\"output\",...}`.",
+          "Upgrade WebSocket para a sessão `BasicSessionDO`. Em clientes WebSocket reais, envie os cabeçalhos `Upgrade: websocket` e `Connection: Upgrade`.\n\n" +
+          "- **Envio (Client -> Server):** texto bruto (`PRINT 2+2\\r`, `\\u0003`) ou controle JSON `{\"type\":\"reset\",\"memoryKb\":54,\"flashEnabled\":true}`.\n" +
+          "- **Recebimento (Server -> Client):** frames JSON `{\"type\":\"ready\",...}` ou `{\"type\":\"output\",...}`.\n" +
+          "- *Nota:* ao testar via `GET` HTTP comum no Swagger UI (sem upgrade WebSocket), o endpoint retorna `426 Upgrade Required`.",
         parameters: [
           { $ref: "#/components/parameters/SessionId" },
           {
@@ -278,20 +325,37 @@ export const OPENAPI_SPEC = {
             schema: { type: "integer", minimum: 8, maximum: 54, default: 32 },
           },
           {
-            name: "Upgrade",
-            in: "header",
-            required: true,
-            schema: { type: "string", enum: ["websocket"] },
+            name: "flash",
+            in: "query",
+            required: false,
+            description: "Habilita (`1`/`true`) ou desabilita (`0`/`false`) Flash 256 KB no boot inicial",
+            schema: { type: "string", enum: ["1", "0"] },
           },
         ],
         responses: {
           "101": { description: "Switching Protocols — WebSocket conectado" },
+          "400": {
+            description: "Parâmetro memoryKb inválido",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
           "426": {
-            description: "Upgrade Required",
+            description: "Upgrade Required (chamada HTTP sem `Upgrade: websocket`)",
             content: {
               "text/plain": {
                 schema: { type: "string" },
                 example: "Expected WebSocket upgrade",
+              },
+            },
+          },
+          "405": {
+            description: "Método HTTP não permitido",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
               },
             },
           },
@@ -302,16 +366,76 @@ export const OPENAPI_SPEC = {
       post: {
         tags: ["Flash"],
         summary: "Anexar Flash Memory fixa de 256 KB à sessão",
+        description: "Habilita o volume Flash de `262.144` bytes no Cloudflare D1 (TTL renovável de 30 dias) sem resetar a RAM.",
         parameters: [{ $ref: "#/components/parameters/SessionId" }],
-        responses: { "200": { description: "Volume Flash habilitado" } },
+        responses: {
+          "200": {
+            description: "Volume Flash habilitado",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/FlashVolumeInfo" },
+                example: {
+                  sessionId: "k8m4p9x2v7q3n5r1",
+                  enabled: true,
+                  capacityBytes: 262144,
+                  usedBytes: 0,
+                  freeBytes: 262144,
+                  expiresAt: "2027-01-19T00:00:00.000Z",
+                  files: [],
+                },
+              },
+            },
+          },
+          "405": {
+            description: "Método HTTP não permitido",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
       },
     },
     "/session/{id}/flash": {
       get: {
         tags: ["Flash"],
         summary: "Consultar volume Flash (256 KB) e lista de arquivos .BAS",
+        description: "Retorna metadados do volume, espaço usado/livre, data de expiração (TTL 30 dias) e lista de arquivos `.BAS`.",
         parameters: [{ $ref: "#/components/parameters/SessionId" }],
-        responses: { "200": { description: "Metadados do volume Flash" } },
+        responses: {
+          "200": {
+            description: "Metadados do volume Flash",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/FlashVolumeInfo" },
+                example: {
+                  sessionId: "k8m4p9x2v7q3n5r1",
+                  enabled: true,
+                  capacityBytes: 262144,
+                  usedBytes: 45,
+                  freeBytes: 262099,
+                  expiresAt: "2027-01-19T00:00:00.000Z",
+                  files: [
+                    {
+                      filename: "DEMO.BAS",
+                      sizeBytes: 45,
+                      updatedAt: "2026-12-20T00:00:00.000Z",
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          "405": {
+            description: "Método HTTP não permitido",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
       },
     },
     "/session/{id}/flash/files": {
@@ -319,7 +443,24 @@ export const OPENAPI_SPEC = {
         tags: ["Flash"],
         summary: "Listar arquivos .BAS da Flash",
         parameters: [{ $ref: "#/components/parameters/SessionId" }],
-        responses: { "200": { description: "Lista de arquivos .BAS" } },
+        responses: {
+          "200": {
+            description: "Lista de arquivos .BAS",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/FlashVolumeInfo" },
+              },
+            },
+          },
+          "405": {
+            description: "Método HTTP não permitido",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
       },
     },
     "/session/{id}/flash/files/{filename}": {
@@ -328,17 +469,63 @@ export const OPENAPI_SPEC = {
         summary: "Ler ou baixar (?download=1) arquivo .BAS",
         parameters: [
           { $ref: "#/components/parameters/SessionId" },
-          { name: "filename", in: "path", required: true, schema: { type: "string", example: "DEMO.BAS" } },
-          { name: "download", in: "query", required: false, schema: { type: "string", enum: ["1"] } },
+          { $ref: "#/components/parameters/Filename" },
+          {
+            name: "download",
+            in: "query",
+            required: false,
+            description: "Quando `1`, retorna `text/plain` com `Content-Disposition: attachment`",
+            schema: { type: "string", enum: ["1"] },
+          },
         ],
-        responses: { "200": { description: "Conteúdo .BAS" }, "404": { description: "Arquivo não encontrado" } },
+        responses: {
+          "200": {
+            description: "Conteúdo .BAS",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/FlashFile" },
+                example: {
+                  filename: "DEMO.BAS",
+                  content: '10 PRINT "OLA"\n20 END\n',
+                  sizeBytes: 22,
+                  updatedAt: "2026-12-20T00:00:00.000Z",
+                },
+              },
+              "text/plain": {
+                schema: { type: "string" },
+                example: '10 PRINT "OLA"\n20 END\n',
+              },
+            },
+          },
+          "400": {
+            description: "Nome de arquivo inválido",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+                example: {
+                  error: "Filename must match [A-Z0-9_-]{1,16}.BAS",
+                  code: "INVALID_FILENAME",
+                },
+              },
+            },
+          },
+          "404": {
+            description: "Arquivo não encontrado",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+                example: { error: "File not found" },
+              },
+            },
+          },
+        },
       },
       put: {
         tags: ["Flash"],
         summary: "Criar, enviar ou editar arquivo .BAS (limite 256 KB)",
         parameters: [
           { $ref: "#/components/parameters/SessionId" },
-          { name: "filename", in: "path", required: true, schema: { type: "string", example: "DEMO.BAS" } },
+          { $ref: "#/components/parameters/Filename" },
         ],
         requestBody: {
           required: true,
@@ -347,16 +534,57 @@ export const OPENAPI_SPEC = {
               schema: {
                 type: "object",
                 required: ["content"],
-                properties: { content: { type: "string", example: '10 PRINT "OLA"\n20 END\n' } },
+                properties: {
+                  content: { type: "string", example: '10 PRINT "OLA"\n20 END\n' },
+                },
               },
             },
-            "text/plain": { schema: { type: "string", example: '10 PRINT "OLA"\n20 END\n' } },
+            "text/plain": {
+              schema: { type: "string", example: '10 PRINT "OLA"\n20 END\n' },
+            },
           },
         },
         responses: {
-          "200": { description: "Arquivo salvo" },
-          "409": { description: "Flash não habilitada" },
-          "413": { description: "Limite de 256 KB excedido" },
+          "200": {
+            description: "Arquivo salvo",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/FlashFileMeta" },
+              },
+            },
+          },
+          "400": {
+            description: "Nome de arquivo ou JSON inválido",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          "409": {
+            description: "Flash não habilitada para a sessão",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+                example: {
+                  error: "Flash memory is not enabled for this session",
+                  code: "FLASH_NOT_ENABLED",
+                },
+              },
+            },
+          },
+          "413": {
+            description: "Limite de 256 KB excedido",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+                example: {
+                  error: "Flash memory quota exceeded",
+                  code: "FLASH_FULL",
+                },
+              },
+            },
+          },
         },
       },
       delete: {
@@ -364,9 +592,28 @@ export const OPENAPI_SPEC = {
         summary: "Excluir arquivo .BAS da Flash",
         parameters: [
           { $ref: "#/components/parameters/SessionId" },
-          { name: "filename", in: "path", required: true, schema: { type: "string", example: "DEMO.BAS" } },
+          { $ref: "#/components/parameters/Filename" },
         ],
-        responses: { "200": { description: "Arquivo removido" }, "404": { description: "Arquivo não encontrado" } },
+        responses: {
+          "200": {
+            description: "Arquivo removido",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/FlashDeleteResponse" },
+                example: { deleted: true, filename: "DEMO.BAS" },
+              },
+            },
+          },
+          "404": {
+            description: "Arquivo não encontrado",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+                example: { error: "File not found" },
+              },
+            },
+          },
+        },
       },
     },
   },
@@ -376,8 +623,15 @@ export const OPENAPI_SPEC = {
         name: "id",
         in: "path",
         required: true,
-        description: "Identificador único da sessão BASIC",
-        schema: { type: "string", minLength: 1, example: "demo" },
+        description: "Slug único da sessão BASIC (gerado em `GET /`)",
+        schema: { type: "string", minLength: 1, example: "k8m4p9x2v7q3n5r1" },
+      },
+      Filename: {
+        name: "filename",
+        in: "path",
+        required: true,
+        description: "Nome do arquivo `.BAS` (`.BAS` é adicionado automaticamente se omitido)",
+        schema: { type: "string", example: "DEMO.BAS" },
       },
     },
     schemas: {
@@ -410,10 +664,19 @@ export const OPENAPI_SPEC = {
       },
       ExecResponse: {
         type: "object",
-        required: ["sessionId", "memoryKb", "output", "stopReason", "cycles", "pc"],
+        required: [
+          "sessionId",
+          "memoryKb",
+          "flashEnabled",
+          "output",
+          "stopReason",
+          "cycles",
+          "pc",
+        ],
         properties: {
-          sessionId: { type: "string", example: "demo" },
+          sessionId: { type: "string", example: "k8m4p9x2v7q3n5r1" },
           memoryKb: { type: "integer", minimum: 8, maximum: 54, example: 32 },
+          flashEnabled: { type: "boolean", example: false },
           output: { type: "string", example: "PRINT 2+2\r\n 4 \r\n\r\nOK\r\n" },
           stopReason: { $ref: "#/components/schemas/StopReason" },
           cycles: { type: "integer", minimum: 0, example: 20186 },
@@ -422,16 +685,88 @@ export const OPENAPI_SPEC = {
       },
       ApiInfoResponse: {
         type: "object",
-        required: ["name", "endpoints"],
+        required: [
+          "name",
+          "memoryOptionsKb",
+          "flashCapacityBytes",
+          "flashTtlDays",
+          "endpoints",
+        ],
         properties: {
           name: { type: "string" },
+          memoryOptionsKb: {
+            type: "object",
+            properties: {
+              min: { type: "integer", example: 8 },
+              default: { type: "integer", example: 32 },
+              max: { type: "integer", example: 54 },
+            },
+          },
+          flashCapacityBytes: { type: "integer", example: 262144 },
+          flashTtlDays: { type: "integer", example: 30 },
           endpoints: { type: "array", items: { type: "string" } },
+        },
+      },
+      FlashFileMeta: {
+        type: "object",
+        required: ["filename", "sizeBytes", "updatedAt"],
+        properties: {
+          filename: { type: "string", example: "DEMO.BAS" },
+          sizeBytes: { type: "integer", example: 22 },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+      },
+      FlashFile: {
+        allOf: [
+          { $ref: "#/components/schemas/FlashFileMeta" },
+          {
+            type: "object",
+            required: ["content"],
+            properties: {
+              content: { type: "string", example: '10 PRINT "OLA"\n20 END\n' },
+            },
+          },
+        ],
+      },
+      FlashVolumeInfo: {
+        type: "object",
+        required: [
+          "sessionId",
+          "enabled",
+          "capacityBytes",
+          "usedBytes",
+          "freeBytes",
+          "expiresAt",
+          "files",
+        ],
+        properties: {
+          sessionId: { type: "string", example: "k8m4p9x2v7q3n5r1" },
+          enabled: { type: "boolean", example: true },
+          capacityBytes: { type: "integer", example: 262144 },
+          usedBytes: { type: "integer", example: 22 },
+          freeBytes: { type: "integer", example: 262122 },
+          expiresAt: { type: "string", nullable: true, format: "date-time" },
+          files: {
+            type: "array",
+            items: { $ref: "#/components/schemas/FlashFileMeta" },
+          },
+        },
+      },
+      FlashDeleteResponse: {
+        type: "object",
+        required: ["deleted", "filename"],
+        properties: {
+          deleted: { type: "boolean", example: true },
+          filename: { type: "string", example: "DEMO.BAS" },
         },
       },
       ErrorResponse: {
         type: "object",
         required: ["error"],
-        properties: { error: { type: "string" } },
+        properties: {
+          error: { type: "string" },
+          code: { type: "string" },
+        },
       },
     },
   },

@@ -226,7 +226,13 @@ export class BasicSessionDO extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-      return new Response("Expected WebSocket upgrade", { status: 426 });
+      return new Response("Expected WebSocket upgrade", {
+        status: 426,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          ...CORS_HEADERS,
+        },
+      });
     }
 
     const url = new URL(request.url);
@@ -323,8 +329,26 @@ export class BasicSessionDO extends DurableObject<Env> {
 const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "access-control-allow-headers": "Content-Type, Accept",
+  "access-control-allow-headers":
+    "Content-Type, Accept, Authorization, Upgrade, Connection",
+  "access-control-expose-headers": "Content-Disposition, Location",
+  "access-control-max-age": "86400",
 };
+
+function withCors(response: Response): Response {
+  if (response.status === 101) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(CORS_HEADERS)) {
+    headers.set(key, value);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -336,8 +360,7 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+async function handleRequest(request: Request, env: Env): Promise<Response> {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -381,13 +404,24 @@ export default {
     }
 
     if (request.method === "GET" && path === "/openapi.json") {
-      return new Response(JSON.stringify(OPENAPI_SPEC, null, 2), {
-        status: 200,
-        headers: {
-          "content-type": "application/json; charset=utf-8",
-          "access-control-allow-origin": "*",
-        },
-      });
+      const originServer = {
+        url: url.origin,
+        description: "Servidor atual (mesma origem)",
+      };
+      const servers = [
+        originServer,
+        ...OPENAPI_SPEC.servers.filter((s) => s.url !== url.origin),
+      ];
+      return new Response(
+        JSON.stringify({ ...OPENAPI_SPEC, servers }, null, 2),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            ...CORS_HEADERS,
+          },
+        }
+      );
     }
 
     if (request.method === "GET" && path === "/api") {
@@ -587,6 +621,24 @@ export default {
     }
 
     return jsonResponse({ error: "Method not allowed" }, 405);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      const res = await handleRequest(request, env);
+      return withCors(res);
+    } catch (err) {
+      return withCors(
+        jsonResponse(
+          {
+            error: err instanceof Error ? err.message : "Internal server error",
+            code: "INTERNAL_ERROR",
+          },
+          500
+        )
+      );
+    }
   },
 
   async scheduled(
