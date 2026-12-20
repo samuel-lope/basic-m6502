@@ -300,15 +300,28 @@ export class BasicSessionDO extends DurableObject<Env> {
   }
 }
 
+const CORS_HEADERS: Record<string, string> = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+  "access-control-allow-headers": "Content-Type, Accept",
+};
+
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...CORS_HEADERS,
+    },
   });
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -386,6 +399,7 @@ export default {
               headers: {
                 "content-type": "text/plain; charset=utf-8",
                 "content-disposition": `attachment; filename="${file.filename}"`,
+                ...CORS_HEADERS,
               },
             });
           }
