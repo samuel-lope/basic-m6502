@@ -8,7 +8,8 @@ info:
     dentro de Cloudflare Workers com estado persistido em Durable Objects (`BasicSessionDO` + SQLite).
 
     ### Notas de Protocolo
-    - **Sessões isoladas:** cada `:id` de sessão mapeia deterministicamente para uma instância única do `BasicSessionDO` via `getByName(id)`.
+    - **Sessões isoladas por slug:** acessar `GET /` redireciona (`302`) para `/{slug}` com um ID único aleatório de 16 caracteres. Guarde o link para reabrir sua sessão e seus arquivos Flash.
+    - **TTL renovável de 30 dias (D1):** volumes Flash e seus `.BAS` expiram automaticamente após **30 dias** sem acesso (`expires_at`). Cada visita a `/{slug}` ou operação na Flash renova o prazo por mais 30 dias; um Cron diário remove volumes expirados.
     - **Quebra de linha:** o interpretador espera `CR` (`\r`, `0x0D`) como Enter. O barramento (`Bus.enqueueInput`) normaliza `\n` para `\r`.
     - **Parada inteligente:** a CPU interrompe imediatamente quando tenta ler `IO_INCH` (`$FF01`) com a fila de entrada vazia (`stopReason: "waiting_for_input"`), ou ao atingir o orçamento de `500.000` ciclos por requisição (`stopReason: "cycle_budget_exceeded"`).
     - **Expansão de memória:** cada sessão pode ser iniciada com `memoryKb` entre `8` e `54` KB (padrão `32` KB = `31999 BYTES FREE`; máximo `54` KB = `54527 BYTES FREE`).
@@ -34,11 +35,34 @@ paths:
   /:
     get:
       tags: [Terminal]
-      summary: Terminal Web CRT Interativo
+      summary: Gerar novo slug de sessão e redirecionar
+      description: |
+        Gera um slug único aleatório de 16 caracteres e redireciona (`302 Found`) para `/{slug}`,
+        isolando a sessão e a Flash Memory de cada usuário.
+      responses:
+        "302":
+          description: Redireciona para `/{slug}`
+          headers:
+            Location:
+              schema:
+                type: string
+                example: /k8m4p9x2v7q3n5r1
+
+  /{slug}:
+    get:
+      tags: [Terminal]
+      summary: Terminal Web CRT Interativo da sessão
       description: |
         Retorna a página HTML autossuficiente com terminal CRT conectado via WebSocket
-        ao endpoint `/session/{id}/ws`, com botões de `Connect`, `Reset`, `Break (Ctrl+C)`,
-        `Demo` e toggle `UPPERCASE`.
+        ao endpoint `/session/{slug}/ws` e renova o TTL de 30 dias da Flash Memory (se existir).
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: Identificador único da sessão gerado em `GET /`
+          schema:
+            type: string
+            example: k8m4p9x2v7q3n5r1
       responses:
         "200":
           description: Página HTML do terminal web
@@ -46,7 +70,6 @@ paths:
             text/html:
               schema:
                 type: string
-              example: "<!doctype html><html>...</html>"
 
   /api:
     get:
@@ -480,11 +503,11 @@ components:
 
     FlashVolumeInfo:
       type: object
-      required: [sessionId, enabled, capacityBytes, usedBytes, freeBytes, files]
+      required: [sessionId, enabled, capacityBytes, usedBytes, freeBytes, expiresAt, files]
       properties:
         sessionId:
           type: string
-          example: demo
+          example: k8m4p9x2v7q3n5r1
         enabled:
           type: boolean
           example: true
@@ -497,6 +520,11 @@ components:
         freeBytes:
           type: integer
           example: 262102
+        expiresAt:
+          type: string
+          nullable: true
+          format: date-time
+          description: Data de expiração (TTL renovável de 30 dias a partir do último acesso)
         files:
           type: array
           items:

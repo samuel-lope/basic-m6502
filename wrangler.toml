@@ -21,3 +21,6 @@ migrations_dir = "migrations"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["BasicSessionDO"]
+
+[triggers]
+crons = ["0 3 * * *"]

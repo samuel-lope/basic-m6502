@@ -4,6 +4,7 @@ import { Bus } from "../src/bus";
 import { CPU6502 } from "../src/cpu6502";
 import {
   FLASH_CAPACITY_BYTES,
+  FLASH_TTL_DAYS,
   FlashError,
   MemoryFlashStore,
   normalizeFilename,
@@ -103,5 +104,39 @@ describe("Flash Memory (256 KB) & BASIC .BAS Commands", () => {
     bus.enqueueInput("FILES\r");
     const res = await runWithFlashBridge(sid, cpu, bus, flash, 500_000);
     expect(res.output).toContain("?FLASH NOT ENABLED");
+  });
+
+  it("renews 30-day rolling TTL on access and purges expired volumes", async () => {
+    const flash = new MemoryFlashStore();
+    const day0 = new Date("2026-01-01T00:00:00.000Z");
+    const day20 = new Date(day0.getTime() + 20 * 24 * 60 * 60 * 1000);
+    const day35 = new Date(day0.getTime() + 35 * 24 * 60 * 60 * 1000);
+    const day51 = new Date(day0.getTime() + (20 + FLASH_TTL_DAYS + 1) * 24 * 60 * 60 * 1000);
+
+    await flash.enableVolume("active-slug", day0);
+    await flash.putFile("active-slug", "KEEP.BAS", "10 PRINT 1\n", day0);
+
+    await flash.enableVolume("stale-slug", day0);
+    await flash.putFile("stale-slug", "OLD.BAS", "10 PRINT 2\n", day0);
+
+    // Access active-slug on day 20 -> renews TTL to day 50
+    expect(await flash.touchVolume("active-slug", day20)).toBe(true);
+    const volAt20 = await flash.getVolume("active-slug", day20);
+    expect(volAt20.expiresAt).toBe(
+      new Date(day20.getTime() + FLASH_TTL_DAYS * 86_400_000).toISOString()
+    );
+
+    // On day 35: stale-slug is expired, active-slug is still alive
+    const purgeRes = await flash.purgeExpiredVolumes(day35);
+    expect(purgeRes).toEqual({ deletedVolumes: 1, deletedFiles: 1 });
+    expect((await flash.getVolume("active-slug", day35)).files).toHaveLength(1);
+    expect((await flash.getVolume("stale-slug", day35)).enabled).toBe(false);
+
+    // On day 66 (31 days after day 35): active-slug expires lazily on access
+    const expiredVol = await flash.getVolume("active-slug", new Date(day35.getTime() + 31 * 86_400_000));
+    expect(expiredVol.enabled).toBe(false);
+    expect(expiredVol.files).toEqual([]);
+    expect(expiredVol.expiresAt).toBeNull();
+    expect(day51.getTime()).toBeGreaterThan(day35.getTime());
   });
 });

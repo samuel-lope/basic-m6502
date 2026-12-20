@@ -7,7 +7,8 @@ export const OPENAPI_SPEC = {
       "API HTTP e WebSocket para interação em tempo real com o emulador MOS 6502 executando OSI 6502 BASIC Version 1.0 Rev 3.2 (mist64/msbasic) em Cloudflare Workers com Durable Objects (SQLite).\n\n" +
       "- **Quebra de linha:** envie `\\r` (CR, `0x0D`) como Enter (`\\n` é normalizado para `\\r`).\n" +
       "- **Parada inteligente:** a CPU pausa ao ler `IO_INCH` (`0xFF01`) com fila vazia (`waiting_for_input`) ou ao atingir `500.000` ciclos (`cycle_budget_exceeded`).\n" +
-      "- **Expansão de memória:** `memoryKb` configurável por sessão de `8` a `54` KB (padrão `32` KB = `31999 BYTES FREE`; máximo `54` KB = `54527 BYTES FREE`).\n" +
+      "- **Sessões por slug:** `GET /` gera um slug único (`/{slug}`) para isolar sessão e Flash Memory.\n" +
+      "- **TTL renovável de 30 dias:** arquivos `.BAS` no D1 expiram em 30 dias sem acesso (renovados a cada visita/uso).\n" +
       "- **Caixa alta:** palavras-chave BASIC devem estar em MAIÚSCULAS.",
   },
   servers: [
@@ -34,8 +35,22 @@ export const OPENAPI_SPEC = {
     "/": {
       get: {
         tags: ["Terminal"],
-        summary: "Terminal Web CRT Interativo",
-        description: "Página HTML autossuficiente conectada via WebSocket a `/session/{id}/ws`.",
+        summary: "Gerar slug único de sessão e redirecionar (302 -> /{slug})",
+        responses: { "302": { description: "Redireciona para /{slug}" } },
+      },
+    },
+    "/{slug}": {
+      get: {
+        tags: ["Terminal"],
+        summary: "Terminal Web CRT Interativo da sessão (renova TTL de 30 dias)",
+        parameters: [
+          {
+            name: "slug",
+            in: "path",
+            required: true,
+            schema: { type: "string", example: "k8m4p9x2v7q3n5r1" },
+          },
+        ],
         responses: {
           "200": {
             description: "Página HTML do terminal web",

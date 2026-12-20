@@ -10,6 +10,7 @@ import { CPU6502, type CPUState } from "./cpu6502";
 import {
   D1FlashStore,
   FLASH_CAPACITY_BYTES,
+  FLASH_TTL_DAYS,
   FlashError,
   normalizeFilename,
 } from "./flash";
@@ -37,6 +38,25 @@ export interface ExecResult {
 
 const MAX_CYCLES_PER_REQUEST = 500_000;
 const BOOT_CYCLE_BUDGET = 4_000_000;
+
+const SLUG_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
+const RESERVED_ROOT_PATHS = new Set([
+  "api",
+  "docs",
+  "openapi.json",
+  "session",
+  "favicon.ico",
+]);
+
+function generateSessionSlug(length = 16): string {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let slug = "";
+  for (let i = 0; i < length; i++) {
+    slug += SLUG_ALPHABET[bytes[i]! % SLUG_ALPHABET.length];
+  }
+  return slug;
+}
 
 function parseMemoryKb(raw: unknown): number | undefined {
   if (raw === undefined || raw === null || raw === "") {
@@ -326,9 +346,30 @@ export default {
     const path = url.pathname;
 
     if (request.method === "GET" && path === "/") {
+      const slug = generateSessionSlug();
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: `/${slug}`,
+          "cache-control": "no-store",
+        },
+      });
+    }
+
+    const slugMatch = path.match(/^\/([a-zA-Z0-9_-]{4,64})$/);
+    if (
+      request.method === "GET" &&
+      slugMatch &&
+      !RESERVED_ROOT_PATHS.has(slugMatch[1]!.toLowerCase())
+    ) {
+      const slug = slugMatch[1]!;
+      await new D1FlashStore(env.BASIC_FLASH_DB).touchVolume(slug);
       return new Response(TERMINAL_HTML, {
         status: 200,
-        headers: { "content-type": "text/html; charset=utf-8" },
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+        },
       });
     }
 
@@ -358,8 +399,10 @@ export default {
           max: MAX_MEMORY_KB,
         },
         flashCapacityBytes: FLASH_CAPACITY_BYTES,
+        flashTtlDays: FLASH_TTL_DAYS,
         endpoints: [
-          "GET    /",
+          "GET    /              (302 -> /:slug)",
+          "GET    /:slug",
           "GET    /api",
           "GET    /docs",
           "GET    /openapi.json",
@@ -544,5 +587,20 @@ export default {
     }
 
     return jsonResponse({ error: "Method not allowed" }, 405);
+  },
+
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<void> {
+    ctx.waitUntil(
+      (async () => {
+        const result = await new D1FlashStore(
+          env.BASIC_FLASH_DB
+        ).purgeExpiredVolumes();
+        console.log(JSON.stringify({ event: "flash_ttl_purge", ...result }));
+      })()
+    );
   },
 };

@@ -91,7 +91,8 @@ npm run build:rom
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
-| `GET` | `/` | Terminal web CRT interativo via WebSocket (`src/terminal-ui.ts`) |
+| `GET` | `/` | Gera um slug único de sessão e redireciona (`302`) para `/:slug` |
+| `GET` | `/:slug` | Terminal web CRT interativo da sessão (`src/terminal-ui.ts`), renovando o TTL de 30 dias no D1 |
 | `GET` | `/api` | Metadados JSON e lista de endpoints |
 | `GET` | `/docs` | Documentação interativa Swagger UI |
 | `GET` | `/openapi.json` | Especificação OpenAPI 3.0.3 em JSON |

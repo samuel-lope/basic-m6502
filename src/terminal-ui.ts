@@ -230,7 +230,7 @@ export const TERMINAL_HTML = `<!doctype html>
     <header>
       <span class="brand">MOS 6502 · MS-BASIC 1.1</span>
       <label>Session
-        <input id="sessionId" type="text" value="demo" size="10" />
+        <input id="sessionId" type="text" value="" size="16" />
       </label>
       <label>RAM
         <select id="memoryKb">
@@ -241,6 +241,8 @@ export const TERMINAL_HTML = `<!doctype html>
       </label>
       <label><input id="flashToggle" type="checkbox" /> Flash (256 KB)</label>
       <button id="btnConnect" type="button">Connect</button>
+      <button id="btnCopyLink" type="button">Copy Link</button>
+      <button id="btnNewSession" type="button">New Session</button>
       <button id="btnReset" type="button">Reset</button>
       <button id="btnBreak" type="button">Break (Ctrl+C)</button>
       <button id="btnDemo" type="button">Demo</button>
@@ -324,8 +326,11 @@ export const TERMINAL_HTML = `<!doctype html>
       viewport.scrollTop = viewport.scrollHeight;
     }
 
+    const initialSlug = decodeURIComponent(location.pathname.replace(/^\/+/, "").split("/")[0] || "");
+    sessionInput.value = initialSlug;
+
     function currentSession() {
-      return (sessionInput.value || "demo").trim() || "demo";
+      return (sessionInput.value || initialSlug || "default").trim();
     }
 
     function updateMeta(msg) {
@@ -344,9 +349,13 @@ export const TERMINAL_HTML = `<!doctype html>
         const res = await fetch("/session/" + sid + "/flash");
         const vol = await res.json();
         flashToggle.checked = Boolean(vol.enabled);
-        flashUsage.textContent = vol.enabled
-          ? Math.round(vol.usedBytes / 1024) + " / " + Math.round(vol.capacityBytes / 1024) + " KB (" + vol.usedBytes + " B)"
-          : "disabled";
+        if (vol.enabled) {
+          const exp = vol.expiresAt ? " · exp " + vol.expiresAt.slice(0, 10) : "";
+          flashUsage.textContent =
+            Math.round(vol.usedBytes / 1024) + " / " + Math.round(vol.capacityBytes / 1024) + " KB (" + vol.usedBytes + " B)" + exp;
+        } else {
+          flashUsage.textContent = "disabled (30d TTL)";
+        }
         flashList.innerHTML = "";
         if (!vol.enabled) return;
         for (const f of vol.files || []) {
@@ -455,8 +464,26 @@ export const TERMINAL_HTML = `<!doctype html>
     }
 
     document.getElementById("btnConnect").addEventListener("click", () => {
+      const nextSid = currentSession();
+      if (nextSid && location.pathname !== "/" + nextSid) {
+        location.href = "/" + encodeURIComponent(nextSid);
+        return;
+      }
       screen.textContent = "";
       connect();
+    });
+
+    const btnCopyLink = document.getElementById("btnCopyLink");
+    btnCopyLink.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(location.href);
+        btnCopyLink.textContent = "Copied!";
+        setTimeout(() => { btnCopyLink.textContent = "Copy Link"; }, 1500);
+      } catch {}
+    });
+
+    document.getElementById("btnNewSession").addEventListener("click", () => {
+      location.href = "/";
     });
 
     document.getElementById("btnReset").addEventListener("click", () => {
