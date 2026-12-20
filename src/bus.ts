@@ -219,6 +219,14 @@ export class Bus {
     return this.inputQueue.length > 0;
   }
 
+  public peekInputQueue(): number[] {
+    return [...this.inputQueue];
+  }
+
+  public isBreakRequested(): boolean {
+    return this.breakRequested;
+  }
+
   public takeInputQueue(): number[] {
     const copy = [...this.inputQueue];
     this.inputQueue.length = 0;

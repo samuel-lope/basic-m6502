@@ -653,6 +653,15 @@ export const OPENAPI_SPEC = {
             type: "boolean",
             example: true,
           },
+          clockHz: {
+            type: "integer",
+            minimum: 0,
+            maximum: 4000000,
+            default: 1000000,
+            example: 1000000,
+            description:
+              "Relógio da máquina em Hz para o terminal WebSocket (0 = ilimitado/Turbo). O /exec HTTP sempre executa em rajada.",
+          },
         },
       },
       ExecRequest: {
@@ -668,6 +677,7 @@ export const OPENAPI_SPEC = {
           "sessionId",
           "memoryKb",
           "flashEnabled",
+          "clockHz",
           "output",
           "stopReason",
           "cycles",
@@ -677,6 +687,7 @@ export const OPENAPI_SPEC = {
           sessionId: { type: "string", example: "k8m4p9x2v7q3n5r1" },
           memoryKb: { type: "integer", minimum: 8, maximum: 54, example: 32 },
           flashEnabled: { type: "boolean", example: false },
+          clockHz: { type: "integer", example: 1000000 },
           output: { type: "string", example: "PRINT 2+2\r\n 4 \r\n\r\nOK\r\n" },
           stopReason: { $ref: "#/components/schemas/StopReason" },
           cycles: { type: "integer", minimum: 0, example: 20186 },
