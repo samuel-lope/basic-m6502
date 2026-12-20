@@ -326,7 +326,7 @@ export const TERMINAL_HTML = `<!doctype html>
       viewport.scrollTop = viewport.scrollHeight;
     }
 
-    const initialSlug = decodeURIComponent(location.pathname.replace(/^\/+/, "").split("/")[0] || "");
+    const initialSlug = decodeURIComponent(location.pathname.split("/").filter(Boolean)[0] || "");
     sessionInput.value = initialSlug;
 
     function currentSession() {
