@@ -2,10 +2,10 @@ export const OPENAPI_SPEC = {
   openapi: "3.0.3",
   info: {
     title: "Microsoft BASIC 6502 on Cloudflare Workers API",
-    version: "1.2.0",
+    version: "1.3.0",
     description:
       "API HTTP e WebSocket para interação em tempo real com o emulador **MOS 6502** executando **OSI 6502 BASIC Version 1.0 Rev 3.2** (`mist64/msbasic`) em Cloudflare Workers com Durable Objects (`BasicSessionDO` + SQLite) e Flash Memory persistente no Cloudflare D1.\n\n" +
-      "- **Sessões isoladas por slug:** `GET /` redireciona (`302`) para `/{slug}` com ID único de 16 caracteres.\n" +
+      "- **Sessões por chave:** cada sessão é identificada por uma chave (`/session/{id}/...`); o terminal web (uniterm) gera a chave no navegador de cada visitante.\n" +
       "- **RAM expansível por sessão:** `memoryKb` configurável entre `8` e `54` KB (padrão `32` KB = `31999 BYTES FREE`; máximo `54` KB = `54527 BYTES FREE`).\n" +
       "- **Flash Memory D1 (`256 KB`):** volume fixo de `262.144` bytes por sessão com **TTL renovável de 30 dias** a cada acesso e limpeza diária via Cron (`0 3 * * *`).\n" +
       "- **Quebra de linha:** envie `\\r` (CR, `0x0D`) como Enter (`\\n` é normalizado para `\\r`).\n" +
@@ -28,7 +28,7 @@ export const OPENAPI_SPEC = {
     },
   ],
   tags: [
-    { name: "Terminal", description: "Terminal web CRT interativo e Swagger UI" },
+    { name: "Terminal", description: "Documentação (Swagger UI) e redirecionamentos — o terminal web vive no uniterm" },
     { name: "Meta", description: "Metadados e especificação OpenAPI" },
     { name: "Session", description: "Sessões MOS 6502 persistidas em Durable Object" },
     { name: "Flash", description: "Flash Memory fixa de 256 KB por sessão no Cloudflare D1 (.BAS)" },
@@ -37,51 +37,18 @@ export const OPENAPI_SPEC = {
     "/": {
       get: {
         tags: ["Terminal"],
-        summary: "Gerar slug único de sessão e redirecionar (302 -> /{slug})",
+        summary: "Redirecionar (302 -> /docs)",
         description:
-          "Gera um slug aleatório de 16 caracteres e redireciona (`302 Found`) para `/{slug}`. No Swagger UI, o `fetch()` do navegador segue o redirect automaticamente e retorna `200` com o HTML do terminal.",
+          "A aplicação é só API + documentação: o terminal web vive no uniterm (https://uniterm.samuellopes.com.br/basic/). A raiz apenas redireciona (`302 Found`) para o Swagger UI em `/docs`.",
         responses: {
           "302": {
-            description: "Redireciona para `/{slug}`",
+            description: "Redireciona para `/docs`",
             headers: {
               Location: {
-                description: "Caminho do novo slug gerado",
-                schema: { type: "string", example: "/k8m4p9x2v7q3n5r1" },
+                description: "Caminho da documentação (Swagger UI)",
+                schema: { type: "string", example: "/docs" },
               },
             },
-          },
-          "200": {
-            description: "HTML do terminal após seguir o redirect 302 no browser",
-            content: { "text/html": { schema: { type: "string" } } },
-          },
-        },
-      },
-    },
-    "/{slug}": {
-      get: {
-        tags: ["Terminal"],
-        summary: "Terminal Web CRT Interativo da sessão (renova TTL de 30 dias)",
-        description:
-          "Retorna o terminal web CRT conectado via WebSocket a `/session/{slug}/ws` e renova por mais 30 dias o `expires_at` da Flash Memory da sessão (caso exista).",
-        parameters: [
-          {
-            name: "slug",
-            in: "path",
-            required: true,
-            description: "Slug único da sessão (4 a 64 caracteres `[a-zA-Z0-9_-]`)",
-            schema: {
-              type: "string",
-              minLength: 4,
-              maxLength: 64,
-              pattern: "^[a-zA-Z0-9_-]+$",
-              example: "k8m4p9x2v7q3n5r1",
-            },
-          },
-        ],
-        responses: {
-          "200": {
-            description: "Página HTML do terminal web",
-            content: { "text/html": { schema: { type: "string" } } },
           },
         },
       },
@@ -104,8 +71,7 @@ export const OPENAPI_SPEC = {
                   flashCapacityBytes: 262144,
                   flashTtlDays: 30,
                   endpoints: [
-                    "GET    /              (302 -> /:slug)",
-                    "GET    /:slug",
+                    "GET    /              (302 -> /docs)",
                     "GET    /api",
                     "GET    /docs",
                     "GET    /openapi.json",

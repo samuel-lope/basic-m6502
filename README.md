@@ -1,8 +1,8 @@
 # Microsoft BASIC 6502 on Cloudflare Workers
 
-Emulador completo do microprocessador **MOS 6502** em TypeScript estrito rodando **Microsoft BASIC 1.0 Rev 3.2 (6502)** compilado a partir do assembly original (`mist64/msbasic`, perfil serial `osi`) dentro de um **Cloudflare Worker** com **Durable Objects (SQLite)**, **WebSocket Hibernation** e terminal web interativo.
+Emulador completo do microprocessador **MOS 6502** em TypeScript estrito rodando **Microsoft BASIC 1.0 Rev 3.2 (6502)** compilado a partir do assembly original (`mist64/msbasic`, perfil serial `osi`) dentro de um **Cloudflare Worker** com **Durable Objects (SQLite)** e **WebSocket Hibernation**. Esta aplicação é só API + documentação — o terminal web vive no [uniterm](https://uniterm.samuellopes.com.br/basic/).
 
-- **Demo em produção:** https://msbasic.samuellopes.com.br
+- **Terminal:** https://uniterm.samuellopes.com.br/basic/
 - **Swagger UI:** https://msbasic.samuellopes.com.br/docs
 - **OpenAPI 3.0.3 (YAML/JSON):** [docs/openapi.yaml](docs/openapi.yaml) | `/openapi.json`
 - **Referência completa dos comandos BASIC:** [docs/BASIC_COMMANDS.md](docs/BASIC_COMMANDS.md)
@@ -91,8 +91,7 @@ npm run build:rom
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
-| `GET` | `/` | Gera um slug único de sessão e redireciona (`302`) para `/:slug` |
-| `GET` | `/:slug` | Terminal web CRT interativo da sessão (`src/terminal-ui.ts`), renovando o TTL de 30 dias no D1 |
+| `GET` | `/` | Redireciona (`302`) para `/docs` — o terminal vive no uniterm |
 | `GET` | `/api` | Metadados JSON e lista de endpoints |
 | `GET` | `/docs` | Documentação interativa Swagger UI |
 | `GET` | `/openapi.json` | Especificação OpenAPI 3.0.3 em JSON |
@@ -154,7 +153,7 @@ src/
   cpu6502.ts          # CPU MOS 6502 (151 opcodes oficiais)
   index.ts            # Worker + BasicSessionDO (HTTP + WebSocket)
   rom.ts              # ROM compilada embutida (32 KB)
-  terminal-ui.ts      # Terminal web CRT embutido
+  terminal-ui.ts      # Ícone da aplicação (/icon.svg)
 tests/
   cpu6502.test.ts     # Testes unitários da CPU, BCD, JMP ($xxFF) e MMIO
   basic.test.ts       # Testes de integração com a ROM real do MS-BASIC
