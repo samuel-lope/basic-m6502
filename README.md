@@ -92,6 +92,7 @@ npm run build:rom
 | Método | Rota | Descrição |
 | --- | --- | --- |
 | `GET` | `/` | Redireciona (`302`) para `/docs` — o terminal vive no uniterm |
+| `POST` | `/session` | Cria uma sessão nova e devolve o `sessionId` (slug de 16 caracteres) |
 | `GET` | `/api` | Metadados JSON e lista de endpoints |
 | `GET` | `/docs` | Documentação interativa Swagger UI |
 | `GET` | `/openapi.json` | Especificação OpenAPI 3.0.3 em JSON |

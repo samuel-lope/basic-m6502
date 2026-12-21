@@ -2,7 +2,7 @@ export const OPENAPI_SPEC = {
   openapi: "3.0.3",
   info: {
     title: "Microsoft BASIC 6502 on Cloudflare Workers API",
-    version: "1.3.0",
+    version: "1.4.0",
     description:
       "API HTTP e WebSocket para interação em tempo real com o emulador **MOS 6502** executando **OSI 6502 BASIC Version 1.0 Rev 3.2** (`mist64/msbasic`) em Cloudflare Workers com Durable Objects (`BasicSessionDO` + SQLite) e Flash Memory persistente no Cloudflare D1.\n\n" +
       "- **Sessões por chave:** cada sessão é identificada por uma chave (`/session/{id}/...`); o terminal web (uniterm) gera a chave no navegador de cada visitante.\n" +
@@ -72,6 +72,7 @@ export const OPENAPI_SPEC = {
                   flashTtlDays: 30,
                   endpoints: [
                     "GET    /              (302 -> /docs)",
+                    "POST   /session",
                     "GET    /api",
                     "GET    /docs",
                     "GET    /openapi.json",
@@ -114,6 +115,36 @@ export const OPENAPI_SPEC = {
           "200": {
             description: "Documento OpenAPI 3.0.3",
             content: { "application/json": { schema: { type: "object" } } },
+          },
+        },
+      },
+    },
+    "/session": {
+      post: {
+        tags: ["Session"],
+        summary: "Criar uma sessão nova (gera o id)",
+        description:
+          "Cunha o id de uma sessão nova: um slug aleatório de 16 caracteres, único e imprevisível — o mesmo que o antigo `GET /` gerava. A sessão em si nasce no primeiro uso (`/session/{id}/ws`, `/reset` ou `/exec`); este endpoint só gera o id, para o cliente (o terminal no uniterm) ter certeza de que a sessão aberta é dele.",
+        responses: {
+          "201": {
+            description: "Id da sessão criada",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["sessionId"],
+                  properties: {
+                    sessionId: {
+                      type: "string",
+                      minLength: 16,
+                      maxLength: 16,
+                      pattern: "^[a-km-np-z2-9]+$",
+                      example: "k8m4p9x2v7q3n5r1",
+                    },
+                  },
+                },
+              },
+            },
           },
         },
       },

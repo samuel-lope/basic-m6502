@@ -46,6 +46,18 @@ export interface ExecResult {
 const MAX_CYCLES_PER_REQUEST = 500_000;
 const BOOT_CYCLE_BUDGET = 4_000_000;
 
+const SLUG_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
+
+function generateSessionSlug(length = 16): string {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let slug = "";
+  for (let i = 0; i < length; i++) {
+    slug += SLUG_ALPHABET[bytes[i]! % SLUG_ALPHABET.length];
+  }
+  return slug;
+}
+
 function parseMemoryKb(raw: unknown): number | undefined {
   if (raw === undefined || raw === null || raw === "") {
     return undefined;
@@ -650,6 +662,15 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       });
     }
 
+    if (request.method === "POST" && path === "/session") {
+      // Gera o id de uma sessão nova (o slug que o GET / criava antes da
+      // centralização no uniterm). A sessão em si nasce no primeiro uso
+      // (/session/{id}/ws, /reset ou /exec); aqui só se cunha o id,
+      // único e imprevisível, para o cliente ter certeza de que a
+      // sessão é dele.
+      return jsonResponse({ sessionId: generateSessionSlug() }, 201);
+    }
+
     if (request.method === "GET" && path === "/icon.svg") {
       return new Response(APP_ICON_SVG, {
         status: 200,
@@ -703,6 +724,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         flashTtlDays: FLASH_TTL_DAYS,
         endpoints: [
           "GET    /              (302 -> /docs)",
+          "POST   /session",
           "GET    /api",
           "GET    /docs",
           "GET    /openapi.json",

@@ -49,6 +49,29 @@ paths:
                 type: string
                 example: /docs
 
+  /session:
+    post:
+      tags: [Session]
+      summary: Criar uma sessão nova (gera o id)
+      description: |
+        Cunha o id de uma sessão nova: um slug aleatório de 16 caracteres, único e
+        imprevisível — o mesmo que o antigo `GET /` gerava. A sessão em si nasce no
+        primeiro uso (`/session/{id}/ws`, `/reset` ou `/exec`); este endpoint só
+        gera o id, para o cliente (o terminal no uniterm) ter certeza de que a
+        sessão aberta é dele.
+      responses:
+        "201":
+          description: Id da sessão criada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessionId]
+                properties:
+                  sessionId:
+                    type: string
+                    example: k8m4p9x2v7q3n5r1
+
   /api:
     get:
       tags: [Meta]
