@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { OPENAPI_SPEC, SWAGGER_UI_HTML } from "../src/openapi";
 
 describe("OpenAPI 3.0.3 Specification Consistency", () => {
-  it("documents all 11 Worker paths", () => {
+  it("documents all 12 Worker paths", () => {
     const paths = Object.keys(OPENAPI_SPEC.paths);
     expect(paths).toEqual(
       expect.arrayContaining([
@@ -10,6 +10,7 @@ describe("OpenAPI 3.0.3 Specification Consistency", () => {
         "/api",
         "/docs",
         "/openapi.json",
+        "/session",
         "/session/{id}/reset",
         "/session/{id}/exec",
         "/session/{id}/ws",
@@ -19,7 +20,7 @@ describe("OpenAPI 3.0.3 Specification Consistency", () => {
         "/session/{id}/flash/files/{filename}",
       ])
     );
-    expect(paths).toHaveLength(11);
+    expect(paths).toHaveLength(12);
   });
 
   it("includes memoryKb, flashEnabled, and expiresAt in schemas", () => {
@@ -41,13 +42,13 @@ describe("OpenAPI 3.0.3 Specification Consistency", () => {
   });
 });
 
-describe("OpenAPI spec — clock and precision pass (1.3.0)", () => {
+describe("OpenAPI spec — clock and precision pass (1.4.0)", () => {
   // The spec object is deeply `as const`; index loosely for assertions.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const spec = OPENAPI_SPEC as any;
 
-  it("is version 1.3.0 and documents the real-time clock", () => {
-    expect(spec.info.version).toBe("1.3.0");
+  it("is version 1.4.0 and documents the real-time clock", () => {
+    expect(spec.info.version).toBe("1.4.0");
     expect(spec.info.description).toContain("Relógio em tempo real");
     expect(spec.info.description).toContain("clockHz");
   });
