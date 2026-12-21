@@ -10,19 +10,24 @@ import { TERMINAL_HTML } from "../src/terminal-ui";
 describe("terminal UI (uniterm host page)", () => {
   it("loads the pinned uniterm assets from the CDN", () => {
     expect(TERMINAL_HTML).toContain(
-      "https://uniterm.samuellopes.com.br/v0.2.0/uniterm.css"
+      "https://uniterm.samuellopes.com.br/v0.3.0/uniterm.css"
     );
     expect(TERMINAL_HTML).toContain(
-      'from "https://uniterm.samuellopes.com.br/v0.2.0/uniterm.js"'
+      'from "https://uniterm.samuellopes.com.br/v0.3.0/uniterm.js"'
     );
   });
 
-  it("configures the component in line mode with rail and path sessions", () => {
+  it("configures the component in line mode with path sessions", () => {
     expect(TERMINAL_HTML).toContain('mode: "line"');
     expect(TERMINAL_HTML).toContain('sessionParam: "path"');
-    expect(TERMINAL_HTML).toContain("rail: true");
-    expect(TERMINAL_HTML).toContain("scanlines: true");
     expect(TERMINAL_HTML).toContain("upperCase: true");
+    // Moldura unica (v0.3.0): nada de tema nem trilho proprios.
+    expect(TERMINAL_HTML).not.toContain("rail: true");
+    expect(TERMINAL_HTML).not.toContain("theme: {");
+  });
+
+  it("creates a fresh session through the terminal (generated key)", () => {
+    expect(TERMINAL_HTML).toContain("t.newSession()");
   });
 
   it("declares the machine actions, including the hosted panels", () => {

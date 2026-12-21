@@ -42,7 +42,7 @@ export const TERMINAL_HTML = `<!doctype html>
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
   <title>MOS 6502 · MS-BASIC 1.1</title>
-  <link rel="stylesheet" href="https://uniterm.samuellopes.com.br/v0.2.0/uniterm.css" />
+  <link rel="stylesheet" href="https://uniterm.samuellopes.com.br/v0.3.0/uniterm.css" />
   <style>
     html, body { margin: 0; height: 100%; background: #070b08; }
     #app { height: 100dvh; }
@@ -88,7 +88,7 @@ export const TERMINAL_HTML = `<!doctype html>
   <div id="app"></div>
 
   <script type="module">
-    import { createUniterm } from "https://uniterm.samuellopes.com.br/v0.2.0/uniterm.js";
+    import { createUniterm } from "https://uniterm.samuellopes.com.br/v0.3.0/uniterm.js";
 
     // Estado da maquina que a pagina (hospedeira) controla; o uniterm so
     // conhece o terminal. RAM/Clock/Flash entram na URL do WS e no reset.
@@ -306,7 +306,7 @@ export const TERMINAL_HTML = `<!doctype html>
 
       const hint = document.createElement("p");
       hint.className = "cfg-hint";
-      hint.textContent = "RAM e Clock valem no Connect e no Reset. A sessao troca no campo Session do cabecalho (desktop) ou da folha (mobile).";
+      hint.textContent = "RAM e Clock valem no Connect e no Reset. A sessao e gerada automaticamente pelo terminal (uma maquina e um disco por visitante); New Session cria uma sessao nova, e o campo Session abre uma sessao nomeada.";
 
       body.append(
         mkRow("RAM", memSel),
@@ -322,16 +322,11 @@ export const TERMINAL_HTML = `<!doctype html>
       mode: "line",
       title: "MOS 6502 · BASIC",
       sessionParam: "path",
-      theme: { fg: "#58ff7a", dim: "#339949", accent: "#a6ffba", bg: "#070b08", panel: "#0d1510", border: "#1e3524" },
-      scanlines: true,
-      rail: true,
       upperCase: true,
-      placeholder: "PRINT 2+2",
       wsUrl: (sid) =>
         (location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host +
         "/session/" + encodeURIComponent(sid) + "/ws?memoryKb=" + state.memoryKb +
         "&flash=" + (state.flash ? "1" : "0") + "&clockHz=" + state.clockHz,
-      onSession: (id) => history.replaceState(null, "", "/" + encodeURIComponent(id)),
       readyText: (msg) =>
         "\\n[session '" + msg.sessionId + "' (" + (msg.memoryKb || state.memoryKb) + " KB) ready]\\nOK\\n",
       quickKeys: [
@@ -351,7 +346,7 @@ export const TERMINAL_HTML = `<!doctype html>
       actions: [
         { id: "connect", label: "Connect", icon: ICONS.plug, onAction: (t) => { t.clearScreen(); t.reconnect(); } },
         { id: "copylink", label: "Copy Link", icon: ICONS.link, onAction: () => { try { navigator.clipboard.writeText(location.href); } catch {} } },
-        { id: "newsession", label: "New Session", icon: ICONS.file, onAction: () => { location.href = "/"; } },
+        { id: "newsession", label: "New Session", icon: ICONS.file, onAction: (t) => t.newSession() },
         {
           id: "reset", label: "Reset", icon: ICONS.reset,
           onAction: (t) => {
